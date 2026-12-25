@@ -16,7 +16,8 @@
                (:file "analysis")
                (:file "backend")
                (:file "proofs")
-               (:file "programs"))
+               (:file "programs")
+               (:file "update"))
   :in-order-to ((test-op (test-op "constraint-logic-protocol/tests"))))
 
 (defsystem "constraint-logic-protocol/conformance"
@@ -37,7 +38,8 @@
                (:file "termination")
                (:file "explain")
                (:file "conditions")
-               (:file "review")))
+               (:file "review")
+               (:file "update")))
 
 (defsystem "constraint-logic-protocol/tests"
   :version "0.1.1"
@@ -61,6 +63,7 @@
                (:file "conditions")
                (:file "review")
                (:file "review2")
+               (:file "update")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)

@@ -1,28 +1,26 @@
 ---
 system: constraint-logic-protocol
 test-system: constraint-logic-protocol/tests
-brief: ../lane-cl-stack-clp-cl0-5e8c/docs/capabilities/constraint-logic.md
+brief: ../lane-cl-stack-clp-cl1-4b7d/docs/capabilities/constraint-logic.md
 ---
 
-# constraint-logic-protocol 0.1.0: the protocol
+# constraint-logic-protocol 0.2.0: one write and its delta
 
-Implement `constraint-logic-protocol` 0.1.0 as the brief's section **"CL0 contract: constraint-logic-protocol 0.1.0, constraint-logic-backend-datalog 0.1.0"** says. Everything in that section is a locked decision; where it is silent, `tests/` and `tests/conformance/` decide. The sibling slice is `constraint-logic-backend-datalog` (its own repository and its own task): this slice does not evaluate programs, it hands them to a backend.
+Implement the protocol side of slice CL1 as the brief's section **"CL1 contract: constraint-logic-protocol 0.2.0, constraint-logic-backend-datalog 0.2.0"** says. Everything in that section is a locked decision; where it is silent, `tests/update.lisp` and `tests/conformance/update.lisp` decide. The CL0 contract in the same brief stays in force. The sibling slice is `constraint-logic-backend-datalog` 0.2.0 (its own repository and task), which needs this one published first.
 
 ## The slice
 
-In `src/`, in the package `constraint-logic-protocol`, using only what `logic-protocol` (0.9.0) and `optimize-protocol` (0.6.0) export:
+In `src/`, in the package `constraint-logic-protocol`, using only what `logic-protocol` and `optimize-protocol` export:
 
-- **Rules**: `parse-rule` and the readers; safety; what is refused and with which form.
-- **Constrained facts**: variables, groundness, `constrained-fact=`, `constrained-fact<`, `canonical-fact`, `fact-covers-p`, `fact-bounds`, `fact-sample`.
-- **The store**: `make-store`, `default-store`, the seven generic functions on `linear-store`, budgets, optimize-protocol's conditions passing through.
-- **The analysis**: `open-positions`, `check-termination`.
-- **Programs**: `make-program`, `assert-fact`, `retract-fact`, the readers, `query`, `holds-p`, `explain`, `why-not`; the checks before evaluation, atomic writes, `:termination :static`, the backend and store defaults.
-- **Proofs and reasons**: `proof-base-facts`, `proof-rules` (the structures are there).
-- **Conditions**: `use-backend`, `signal-budget-exceeded` (the condition types are there).
+- **`update`**: retract, then assert, one evaluation; the checks of `assert-fact` on every element; a write that changes no base fact evaluates nothing.
+- **Deltas**: `make-delta`, `delta-empty-p`, `apply-delta`, `delta-form`, `constrained-fact-form`, `program-delta` (also after `make-program`, `assert-fact` and `retract-fact`).
+- **The backend side**: `backend-update` is called when the backend lists `:incremental` and the program is complete, `backend-evaluate` otherwise; the delta a backend returns is used, and without one the protocol takes the difference of the two models.
 
-The package, its exports, the condition types, the classes, the structures of facts, proofs and reasons, and the generic functions of the backend side are in place. Every function with behaviour is a stub that signals `constraint-logic-protocol: not implemented: <name>` (the macro `define-stub` in `src/conditions.lisp`, to be deleted with the last stub). The file layout of `src/` is a suggestion.
+In place: the exports, the structure `delta` with its two readers, the generic function `backend-update`, and `src/update.lisp`, in which every new function is a stub that signals `constraint-logic-protocol: not implemented: <name>`. `assert-fact` and `retract-fact` are as in 0.1.1 and do not set a delta yet. The file layout of `src/` is a suggestion.
 
-**Only the public API of other systems.** No `pkg::name`, no `find-symbol`. Something missing from `logic-protocol` or `optimize-protocol` is reported, not worked around. Known: `optimize-protocol:infeasible-core` has no `:budget`, so `store-core` does not hand its budget on (the brief says so).
+**Only the public API of other systems.** No `pkg::name`, no `find-symbol`. Something missing from `logic-protocol` or `optimize-protocol` is reported, not worked around.
+
+The version bump to 0.2.0 (three systems), the README and the docstrings are yours. Every exported function needs a docstring: a sealed case checks it.
 
 ## Not edited
 
@@ -30,33 +28,38 @@ The package, its exports, the condition types, the classes, the structures of fa
 
 ## The tests
 
-`constraint-logic-protocol/tests` (Rove, 219 cases) is the specification of this slice. `asdf:test-system "constraint-logic-protocol"` runs it. It needs no constraint-logic backend: programs run on a stand-in backend defined in `tests/stand-in.lisp`, whose model is the base facts plus canned facts.
+`constraint-logic-protocol/tests` (Rove): 352 cases, 287 from CL0 and 65 new. `asdf:test-system "constraint-logic-protocol"` runs it. Today the 287 pass and the 65 fail, on a stub or on their own assertion.
 
 | File | Cases | What |
 |---|---|---|
-| `tests/stand-in.lisp` | 0 | helpers, the stand-in backend |
-| `tests/rules.lisp` | 49 | reading, `:where` anywhere, safety, every refusal with its reason and form |
-| `tests/facts.lisp`, `tests/store.lisp` | 74 | facts as data, equality and order, the canonical form, covering, bounds, samples; the store functions, budgets, conditions passing through |
-| `tests/analysis.lisp`, `tests/programs.lisp` | 77 | open positions, the termination check; what the front functions check, hand to the backend and do with its answers |
-| `tests/proofs.lisp`, `tests/conditions.lisp` | 19 | proof and reason data, the two summaries; condition types, readers, restarts |
-| `tests/main.lisp` | 0 | `run-protocol-tests` |
+| `tests/stand-in.lisp` | 0 | added: `scripted-stand-in`, a stand-in backend with scripted models that can list `:incremental` and records every `backend-update` call |
+| `tests/update.lisp` | 65 | deltas as data and their forms; `update`: order, forms of facts, canonical base facts, duplicates, the budget, every refusal with its reason and form (15 rows), the whole-program checks, `:termination :static`, an undecided base fact; writes that change nothing (8 rows); `program-delta` after each kind of write; the delta law on the stand-in; which backend function is called and with what; errors and non-local exits leave the program as it was |
+| `tests/conformance/update.lisp` | 241 | run by a backend: every write compared with a program made from nothing; 21 fixed cases and 220 generated sequences of 6 writes |
 
-`tests/conformance/` (90 cases) is the suite a backend runs on itself; it is loaded by this system's tests (they use its counting store) but run by the backend's tests. The protocol's functions are exercised there too (queries, covering, proofs replayed through `canonical-fact`), so a protocol that passes its own 219 cases can still fail the backend's run: the two slices are done when both suites pass.
+The conformance suite is loaded by this system's tests and run by the backend's. It has 363 cases now (122 + 241), about 6 to 9 s on `constraint-logic-backend-datalog` 0.1.0, which does not list `:incremental`: with a correct protocol all 363 pass on it. The two slices are done when both suites pass.
 
-- **Done** is `cl-repo test` passing in a fresh image: the 219 cases.
+- **Done** is `cl-repo test` passing in a fresh image: the 352 cases. One sealed CL0 case cannot pass after the bump, see below.
+
+## Open with the owner
+
+`tests/review2.lisp`, `the-systems-are-0-1-1`, expects the version "0.1.1" of the three systems and fails at the bump to 0.2.0. It is not yours to edit. Until the owner decides, leave the version at 0.1.1 and say so in the ledger; the bump is then one commit.
 
 ## Points the tests fix where the contract leaves room
 
-- **The canonical form is exactly item 4 of the brief on top of `optimize-protocol:project`**: bounds first (`(>= v L)` then `(<= v U)`, per variable in first-occurrence order), then `problem-constraints` of the projected problem as they come. The expected lists in `tests/facts.lisp` and `tests/store.lisp` were computed with `optimize-backend-simplex` 0.3.0. Fixing and merging repeat the projection until nothing changes.
-- **Two variables are always equal** also when no single equality says so: two inequalities, an eliminated variable, or the same expression of other variables (`canonical-merges-variables-that-are-always-equal`).
-- **A fact without constraints is canonical as it is and asks no store** (the tests bind both backends to NIL); so does covering by a fact without constraints.
-- **`constrained-fact<`** is checked as a strict total order on a sample, independent of names, with the rules of the brief for the tie on equal patterns.
-- **The store's problem** declares the variables of the other argument too (the constraint asked about, the expression, the variables to project onto); `store-project` declares `variables` first, in the caller's order.
-- **The stand-in backend** records every `backend-evaluate` call: rules (checked `rule` objects, `eq` to `program-rules`), canonical base facts, the store, `:budget`, `:budgeted`. A refused write must not reach it.
-- **`explain`** hands the backend the model's own fact (`eq`), the first covering one in model order; `why-not` hands it the model, the rules, the atom and the store.
-- **`query` with a store that cannot decide** (`query-with-a-store-that-cannot-decide`): the protocol signals `constraint-logic-budget-exceeded` with `:store` and the store's budget; `store-value` asks again.
-- **Not pinned**: which sample `fact-sample` returns, the numbers of the two default budgets (finite integers), the texts of reports (non-empty).
+- **Order of base facts**: the old ones without those retracted, then those asserted that were not there, in the order given. A fact in both lists stays where it was.
+- **"Changes no base fact"** is judged on the sets under `constrained-fact=`: such a write calls no backend function, leaves steps and completeness, and sets an empty delta.
+- **`asserted` and `retracted`** handed to `backend-update` are the facts actually added and removed, canonical; `base-facts` are all of them after the write; `budgeted` is of the new program.
+- **The checks come first**: a refused write reaches no backend function.
+- **The delta a backend returns is the program's** (`eq`). A backend that returns NIL as the fourth value gets the difference; so does every `backend-evaluate`.
+- **The facts before a write** are read before the backend is called.
+- **`make-delta`** sorts copies and does not change its arguments; `apply-delta` adds no fact twice.
+- **Conditions**: `update` reports the element as the form; a list that is no proper list is `:malformed` with the list. `assert-fact` and `retract-fact` keep their 0.1.1 forms.
+- **Not pinned**: which of several wrong elements of one update is reported.
 
 ## A choice that passes (not required)
 
-The tests were written against a throwaway prototype, never committed (SBCL 2.6.11, Windows x86-64). Its choices: variables renamed `?0 ?1 …` by first occurrence for equality and order; `canonical-fact` as a loop (project, replace variables whose two bounds are equal, merge variables tied by a row `x - y = 0` or by two equality rows that differ only in those two variables, project again); `fact-covers-p` by matching the patterns and one `store-entails-p` per constraint of the general fact; open positions as a least fixed point over a table; recursive components from the relation graph of the rules; writes that build the new state aside and commit it after the backend returned.
+The tests were written against a throwaway prototype, never committed (SBCL 2.6.11, Windows x86-64): one internal function for every write that computes the new base facts, returns early with an empty delta when nothing changed, runs the checks of the whole program, reads the facts before, calls `backend-update` or `backend-evaluate`, and commits the new state and the delta together after the backend returned; `assert-fact`, `retract-fact` and `update` all go through it; the delta is kept beside the program's state.
+
+## What is hard
+
+Atomicity with an incremental backend: the state and the delta are replaced only after the backend returned, and the model before must still be the program's when the write is left by a signal. The budget tests of the conformance suite accept both ways a backend may charge a write.

@@ -105,3 +105,59 @@ more steps are stored, or none when ALLOWANCE is NIL."
 (defun stand-in-program (&rest keys &key (backend (stand-in)) (store (exact-store)) &allow-other-keys)
   "MAKE-PROGRAM on a stand-in backend and an exact store unless KEYS say otherwise."
   (apply #'make-program :backend backend :store store keys))
+
+;;; CL1: a stand-in whose models can be scripted, that can list :incremental, and that records BACKEND-UPDATE
+
+(defclass scripted-stand-in (stand-in-backend)
+  ((incremental :initarg :incremental :initform nil :reader stand-in-incremental-p
+                :documentation "True: the capabilities list :incremental.")
+   (complete-p :accessor stand-in-completeness)
+   (steps :accessor stand-in-step-count)
+   (script :initarg :script :initform '() :accessor stand-in-script
+           :documentation "Lists of constrained facts: each evaluation or update that finds one here returns
+it as the facts of its model, in place of the base facts and the canned ones.")
+   (returned :initform '() :accessor stand-in-returned
+             :documentation "The models returned, the latest first.")
+   (updates :initform '() :accessor stand-in-updates
+            :documentation "One plist per BACKEND-UPDATE call, the latest first.")
+   (delta :initarg :delta :initform nil :accessor stand-in-delta
+          :documentation "NIL: BACKEND-UPDATE reports no delta. Else a function of the facts of the old and of
+the new model that returns the delta it reports.")
+   (on-update :initarg :on-update :initform nil :accessor stand-in-on-update
+              :documentation "A function of no arguments called inside BACKEND-UPDATE, or NIL.")))
+
+(defun scripted-stand-in (&rest initargs) (apply #'make-instance 'scripted-stand-in initargs))
+
+(defmethod backend-capabilities ((backend scripted-stand-in))
+  (if (stand-in-incremental-p backend) (list :stand-in :incremental) (list :stand-in)))
+
+(defun scripted-model (backend base-facts)
+  "The model of the next evaluation or update of BACKEND, recorded as returned."
+  (let ((model (list :stand-in-model (if (stand-in-script backend)
+                                         (pop (stand-in-script backend))
+                                         (append base-facts (stand-in-extra backend))))))
+    (push model (stand-in-returned backend))
+    model))
+
+(defmethod backend-evaluate ((backend scripted-stand-in) rules base-facts store &key budget budgeted)
+  (declare (ignore rules store budget budgeted))
+  ;; the primary method of the stand-in records the call and runs ON-EVALUATE
+  (multiple-value-bind (model complete-p steps) (call-next-method)
+    (declare (ignore model))
+    (values (scripted-model backend base-facts) complete-p steps)))
+
+(defmethod backend-update ((backend scripted-stand-in) model rules base-facts store
+                           &key asserted retracted budget budgeted)
+  (push (list :model model :rules rules :base-facts base-facts :store store
+              :asserted asserted :retracted retracted :budget budget :budgeted budgeted)
+        (stand-in-updates backend))
+  (when (stand-in-on-update backend) (funcall (stand-in-on-update backend)))
+  (let ((new (scripted-model backend base-facts)))
+    (values new
+            (stand-in-complete-p backend)
+            (stand-in-steps backend)
+            (when (stand-in-delta backend)
+              (funcall (stand-in-delta backend) (second model) (second new))))))
+
+(defun updates (backend) (length (stand-in-updates backend)))
+(defun last-update (backend key) (getf (first (stand-in-updates backend)) key))
