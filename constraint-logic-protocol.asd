@@ -58,6 +58,7 @@
                (:file "programs")
                (:file "proofs")
                (:file "conditions")
+               (:file "review")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)

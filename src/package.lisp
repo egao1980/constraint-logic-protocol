@@ -34,6 +34,7 @@
    #:constraint-logic-no-backend
    #:constraint-logic-budget-exceeded #:constraint-logic-budget-exceeded-reason
    #:constraint-logic-budget-exceeded-budget
+   #:constraint-logic-undecided #:constraint-logic-undecided-form #:constraint-logic-undecided-budget
    #:use-backend
    ;; the backend side
    #:constraint-logic-backend #:backend-capabilities #:backend-evaluate #:backend-facts

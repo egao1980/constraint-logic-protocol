@@ -10,6 +10,14 @@ MAKE-CONSTRAINED-FACT checks nothing and asks no store: it is for backends and t
   (pattern nil :read-only t)
   (constraints nil :read-only t))
 
+(setf (documentation 'make-constrained-fact 'function)
+      "The constrained fact of PATTERN and CONSTRAINTS as they are: no check, no store. For backends and tests;
+CANONICAL-FACT makes the canonical one."
+      (documentation 'constrained-fact-pattern 'function)
+      "The pattern of FACT: an atom whose arguments are constants and variables."
+      (documentation 'constrained-fact-constraints 'function)
+      "The constraints of FACT, a list, over the variables of its pattern.")
+
 (defmethod print-object ((fact constrained-fact) stream)
   (print-unreadable-object (fact stream :type t)
     (format stream "~S~@[ where ~{~S~^ ~}~]"
@@ -104,10 +112,9 @@ are the same expression of the others."
               (same (push (cons variable (car same)) replacements))
               (t (push (cons variable expression) seen)))))))
 
-(defun canonical-fact (pattern constraints &key store budget)
-  "The canonical constrained fact of PATTERN under CONSTRAINTS, and :FACT; or NIL and :INFEASIBLE or :BUDGET."
-  (let ((pattern (lp:exact-form pattern))
-        (constraints (lp:exact-form constraints)))
+(defun canonical-checked-fact (pattern constraints store budget)
+  "CANONICAL-FACT of PATTERN under CONSTRAINTS that were checked (CHECK-CONSTRAINTS) and are read exactly."
+  (let ((pattern (lp:exact-form pattern)))
     (cond ((null constraints)
            ;; no constraint: canonical as it is, and no store is asked
            (values (make-constrained-fact pattern '()) :fact))
@@ -129,6 +136,12 @@ are the same expression of the others."
                        (return (values (make-constrained-fact pattern projected) :fact)))
                      (setf pattern (sublis replacements pattern)
                            constraints (sublis replacements projected)))))))))))
+
+(defun canonical-fact (pattern constraints &key store budget)
+  "The canonical constrained fact of PATTERN under CONSTRAINTS, and :FACT; or NIL and :INFEASIBLE or :BUDGET.
+CONSTRAINTS are checked as those of a rule: CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED with CONSTRAINTS as given,
+:NON-LINEAR with the constraint) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY with the constraint)."
+  (canonical-checked-fact pattern (check-constraints constraints constraints) store budget))
 
 (defun match-patterns (general specific)
   "Is the atom SPECIFIC an instance of the atom GENERAL? The replacement ((variable . term) ...) of GENERAL's
@@ -164,26 +177,46 @@ not replaced by a symbol, a string or a keyword."
                                  (lp:exact-form (constrained-fact-constraints specific))
                                  :budget budget))))))
 
+(defun checked-fact-constraints (fact)
+  "The constraints of FACT, checked as those of a rule and read exactly: MAKE-CONSTRAINED-FACT checks nothing. A
+:MALFORMED error carries the list of constraints."
+  (let ((constraints (constrained-fact-constraints fact)))
+    (check-constraints constraints constraints)))
+
 (defun fact-bounds (fact expression &key store budget)
   "The least and the greatest value of the linear EXPRESSION over FACT's variables (NIL for a side that is not
-bounded), and the status :BOUNDS or :BUDGET."
-  (store-bounds (or store (default-store))
-                (constrained-fact-constraints fact)
-                (lp:exact-form expression)
-                :budget budget))
+bounded), and the status :BOUNDS or :BUDGET; NIL, NIL and :INFEASIBLE for a fact that cannot hold. The
+constraints of FACT are checked as those of a rule. EXPRESSION must be linear over the variables of FACT's
+pattern and numbers: else CONSTRAINT-LOGIC-SYNTAX-ERROR with EXPRESSION, :NON-LINEAR, or :MALFORMED for a dotted
+list."
+  (let ((constraints (checked-fact-constraints fact))
+        (expression (check-expression expression (constrained-fact-variables fact))))
+    (if (some #'constraint-over-non-number-p constraints)
+        ;; a constant that is not a number where a number is needed: the fact stands for no ground atom
+        (values nil nil :infeasible)
+        (store-bounds (or store (default-store)) constraints expression :budget budget))))
 
 (defun fact-sample (fact &key store budget)
-  "One ground atom of FACT and :SAMPLE; or NIL and :BUDGET."
+  "One ground atom of FACT and :SAMPLE; or NIL and :BUDGET, or NIL and :INFEASIBLE for a fact that cannot hold.
+A variable that no constraint mentions is 0, and a fact without constraints asks no store. The constraints of
+a fact with variables are checked as those of a rule."
   (let ((pattern (constrained-fact-pattern fact))
         (variables (constrained-fact-variables fact)))
-    (if (null variables)
-        (values pattern :sample)
-        (multiple-value-bind (point status)
-            (store-sample (or store (default-store)) (constrained-fact-constraints fact) :budget budget)
-          (if (eq status :sample)
-              ;; a variable the constraints do not mention may be any number
-              (values (sublis (loop for variable in variables
-                                    collect (cons variable (or (cdr (assoc variable point)) 0)))
-                              pattern)
-                      :sample)
-              (values nil status))))))
+    (flet ((instance (point)
+             ;; a variable the constraints do not mention may be any number
+             (sublis (loop for variable in variables
+                           collect (cons variable (or (cdr (assoc variable point)) 0)))
+                     pattern)))
+      (if (null variables)
+          (values pattern :sample)
+          (let ((constraints (checked-fact-constraints fact)))
+            (cond ((null constraints)
+                   (values (instance '()) :sample))
+                  ((some #'constraint-over-non-number-p constraints)
+                   (values nil :infeasible))
+                  (t
+                   (multiple-value-bind (point status)
+                       (store-sample (or store (default-store)) constraints :budget budget)
+                     (if (eq status :sample)
+                         (values (instance point) :sample)
+                         (values nil status))))))))))

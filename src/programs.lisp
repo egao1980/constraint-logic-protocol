@@ -34,6 +34,11 @@ COMPLETE-P and STEPS, and the TERMINATION of the program with its BUDGETED relat
 one aside and installs it with one assignment."))
   (:documentation "A constraint-logic program. MAKE-PROGRAM makes them."))
 
+(setf (documentation 'program-backend 'function)
+      "The backend of PROGRAM: the one every write evaluates through."
+      (documentation 'program-store 'function)
+      "The constraint store of PROGRAM.")
+
 (defun default-backend ()
   "*CONSTRAINT-LOGIC-BACKEND*."
   *constraint-logic-backend*)
@@ -70,11 +75,11 @@ handled the condition."
         (return (values nil nil))))))
 
 (defun ask-canonical-fact (store pattern constraints)
-  "CANONICAL-FACT through ASK-STORE. Values: the fact, or NIL when the constraints cannot hold; and whether it
-was decided."
+  "The canonical fact of PATTERN under the checked CONSTRAINTS through ASK-STORE. Values: the fact, or NIL when
+the constraints cannot hold; and whether it was decided."
   (ask-store store
              (lambda (budget)
-               (multiple-value-bind (fact status) (canonical-fact pattern constraints :store store :budget budget)
+               (multiple-value-bind (fact status) (canonical-checked-fact pattern constraints store budget)
                  (values fact (not (eq status :budget)))))))
 
 (defun ask-covers-p (store general specific)
@@ -86,8 +91,10 @@ was decided."
 (defun read-fact (form store &key where (refuse-infeasible t))
   "The canonical base fact of FORM: an atom, (:constrained ATOM constraint...) or a constrained fact, under the
 further constraints WHERE. The constraints are checked as those of a rule. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR
-(:MALFORMED, :NON-LINEAR, :INFEASIBLE-FACT) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY); with
-REFUSE-INFEASIBLE NIL a fact that cannot hold is NIL."
+(:MALFORMED, with FORM, or with WHERE as given when that is what is malformed; :NON-LINEAR; :INFEASIBLE-FACT),
+CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY) and, when the store cannot decide whether the fact can hold
+and nobody gives it a new budget, CONSTRAINT-LOGIC-UNDECIDED; with REFUSE-INFEASIBLE NIL a fact that cannot hold
+is NIL."
   (flet ((malformed ()
            (error 'constraint-logic-syntax-error :reason :malformed :form form)))
     (multiple-value-bind (pattern constraints)
@@ -97,15 +104,16 @@ REFUSE-INFEASIBLE NIL a fact that cannot hold is NIL."
                (unless (and (proper-list-p form) (rest form)) (malformed))
                (values (second form) (cddr form)))
               (t (values form '())))
-      (unless (and (flat-atom-p pattern) (proper-list-p constraints) (proper-list-p where))
+      (unless (flat-atom-p pattern)
         (malformed))
-      (let ((constraints (check-constraints (append constraints where) form)))
+      (let ((constraints (append (check-constraints constraints form)
+                                 (check-constraints where where))))
         (multiple-value-bind (fact decided-p) (ask-canonical-fact store pattern constraints)
           (cond (fact fact)
                 ((not decided-p)
                  ;; The store could not say within its budget whether the fact can hold and nobody allowed
                  ;; more: the fact is neither canonical nor refused, so the write cannot go on.
-                 (error 'constraint-logic-error))
+                 (error 'constraint-logic-undecided :form form :budget (store-budget store)))
                 (refuse-infeasible
                  (error 'constraint-logic-syntax-error :reason :infeasible-fact :form form))
                 (t nil)))))))
@@ -222,29 +230,38 @@ leaves it as it was. Returns PROGRAM."
   "Do the atoms PATTERN, of a query, and FACT-PATTERN, of a fact whose variables FACT-VARIABLES are apart from
 the query's, agree? Values: a function that replaces the variables of a form under the agreement, and T; or
 NIL, NIL. A variable of the fact takes a variable or a number of the query, never another constant: it stands
-for a number. A variable of the query takes the constant the fact has there; of two variables of the query the
-later takes the earlier."
-  (let ((bindings '()))
+for a number, and so does the variable of the query it takes, whatever the order of the arguments. A variable
+of the query takes the constant the fact has there; of two variables of the query the later takes the earlier."
+  (let ((bindings '())
+        ;; the variables of the query that a variable of the fact took: each stands for a number from then on
+        (numbers '()))
     (labels ((resolve (term)
                (let ((binding (and (lp:logic-variable-p term) (assoc term bindings))))
                  (if binding (resolve (cdr binding)) term)))
              (fact-variable-p (term)
                (and (lp:logic-variable-p term) (member term fact-variables)))
+             (number-p (term)
+               (or (rationalp term) (fact-variable-p term) (member term numbers)))
              (bind (variable term)
                (push (cons variable term) bindings)
                t)
+             (bind-number (variable term)
+               ;; VARIABLE stands for a number: TERM is a variable, which stands for one from now on, or a number
+               (cond ((lp:logic-variable-p term)
+                      (unless (fact-variable-p term) (pushnew term numbers))
+                      (bind variable term))
+                     ((rationalp term) (bind variable term))
+                     (t nil)))
              (unify (mine theirs)
                (let ((mine (resolve mine))
                      (theirs (resolve theirs)))
                  (cond ((equal mine theirs) t)
-                       ((fact-variable-p theirs)
-                        (and (or (lp:logic-variable-p mine) (rationalp mine))
-                             (bind theirs mine)))
-                       ((fact-variable-p mine)
-                        (and (or (lp:logic-variable-p theirs) (rationalp theirs))
-                             (bind mine theirs)))
-                       ((lp:logic-variable-p mine) (bind mine theirs))
-                       ((lp:logic-variable-p theirs) (bind theirs mine))
+                       ((fact-variable-p theirs) (bind-number theirs mine))
+                       ((fact-variable-p mine) (bind-number mine theirs))
+                       ((lp:logic-variable-p mine)
+                        (if (number-p mine) (bind-number mine theirs) (bind mine theirs)))
+                       ((lp:logic-variable-p theirs)
+                        (if (number-p theirs) (bind-number theirs mine) (bind theirs mine)))
                        (t nil))))
              (replace-variables (form)
                (cond ((consp form) (cons (replace-variables (car form)) (replace-variables (cdr form))))
@@ -266,20 +283,25 @@ atom, :NOT-GROUND when it has a variable."
     atom))
 
 (defun covering-fact (program fact)
-  "The first fact of PROGRAM's model, in model order, that covers the constrained fact FACT; or NIL. A question
-the store leaves undecided is signalled with the reason :STORE; not handled, that fact of the model does not
-count."
-  (let ((store (program-store program)))
-    (find-if (lambda (candidate) (values (ask-covers-p store candidate fact)))
-             (model-facts program (lp:atom-relation (constrained-fact-pattern fact))))))
+  "The first fact of PROGRAM's model, in model order, that covers the constrained fact FACT, or NIL; and whether
+that is decided. A question the store leaves undecided is signalled with the reason :STORE; not handled, that
+fact of the model does not count, and when no other covers FACT the values are NIL, NIL."
+  (let ((store (program-store program))
+        (all-decided-p t))
+    (dolist (candidate (model-facts program (lp:atom-relation (constrained-fact-pattern fact)))
+                       (values nil all-decided-p))
+      (multiple-value-bind (covers-p decided-p) (ask-covers-p store candidate fact)
+        (cond ((not decided-p) (setf all-decided-p nil))
+              (covers-p (return (values candidate t))))))))
 
 (defun query (program pattern &key where)
   "The answers to the atom PATTERN under the constraints WHERE: canonical constrained facts over PATTERN's
-variables, sorted. Second value: complete-p."
+variables, sorted. Second value: complete-p. A malformed PATTERN is the form of the :MALFORMED error, else a
+malformed WHERE as given."
   (unless (flat-atom-p pattern)
     (error 'constraint-logic-syntax-error :reason :malformed :form pattern))
   (let* ((pattern (lp:exact-form pattern))
-         (where (check-constraints where pattern))
+         (where (check-constraints where where))
          (store (program-store program))
          (taken (form-variables (list pattern where)))
          (complete-p (program-complete-p program))
@@ -313,27 +335,38 @@ variables, sorted. Second value: complete-p."
     (values (sort answers #'constrained-fact<) complete-p)))
 
 (defun holds-p (program ground-atom)
-  "True when a fact of PROGRAM's model covers GROUND-ATOM."
-  (and (covering-fact program (make-constrained-fact (check-ground-atom ground-atom) '()))
-       t))
+  "True when a fact of PROGRAM's model covers GROUND-ATOM. Second value, decided-p: T, or NIL when a question
+the store left undecided (signalled with the reason :STORE first, and nobody gave a new budget) could change the
+answer; the first value is NIL then."
+  (multiple-value-bind (covering decided-p)
+      (covering-fact program (make-constrained-fact (check-ground-atom ground-atom) '()))
+    (values (and covering t) decided-p)))
 
 (defun explain (program fact)
   "The proof of the first fact of the model that covers FACT (a ground atom or a constrained fact); else the
-WHY-NOT of a ground atom, or NIL for a constrained fact."
+WHY-NOT of a ground atom, or NIL for a constrained fact. Second value, decided-p: T, or NIL when the store left
+undecided whether a fact of the model covers FACT; the first value is NIL then, and the backend is not asked."
   (let* ((backend (program-backend program))
          (model (program-state-model (program-state program)))
-         (atom (unless (typep fact 'constrained-fact) (check-ground-atom fact)))
-         (covering (covering-fact program (if atom (make-constrained-fact atom '()) fact))))
-    (cond (covering (backend-explain backend model covering))
-          (atom (backend-why-not backend model (program-rules program) atom (program-store program)))
-          (t nil))))
+         (atom (unless (typep fact 'constrained-fact) (check-ground-atom fact))))
+    (multiple-value-bind (covering decided-p)
+        (covering-fact program (if atom (make-constrained-fact atom '()) fact))
+      (cond (covering (values (backend-explain backend model covering) t))
+            ((not decided-p) (values nil nil))
+            (atom (values (backend-why-not backend model (program-rules program) atom (program-store program))
+                          t))
+            (t (values nil t))))))
 
 (defun why-not (program ground-atom)
-  "NIL when GROUND-ATOM holds, else its WHY-NOT."
+  "NIL when GROUND-ATOM holds, else its WHY-NOT. Second value, decided-p: T, or NIL when the store left
+undecided whether the atom holds; the first value is NIL then, and the backend is not asked."
   (let ((atom (check-ground-atom ground-atom)))
-    (unless (covering-fact program (make-constrained-fact atom '()))
-      (backend-why-not (program-backend program)
-                       (program-state-model (program-state program))
-                       (program-rules program)
-                       atom
-                       (program-store program)))))
+    (multiple-value-bind (covering decided-p) (covering-fact program (make-constrained-fact atom '()))
+      (cond (covering (values nil t))
+            ((not decided-p) (values nil nil))
+            (t (values (backend-why-not (program-backend program)
+                                        (program-state-model (program-state program))
+                                        (program-rules program)
+                                        atom
+                                        (program-store program))
+                       t))))))

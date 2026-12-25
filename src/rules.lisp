@@ -18,6 +18,17 @@
 LOGIC-PROTOCOL:STRATIFY."))
   (:documentation "A checked rule. PARSE-RULE makes them."))
 
+(setf (documentation 'rule-form 'function)
+      "The form RULE was read from."
+      (documentation 'rule-head 'function)
+      "The head atom of RULE."
+      (documentation 'rule-body 'function)
+      "The body literals of RULE without the :WHERE ones, in order."
+      (documentation 'rule-constraints 'function)
+      "The constraints of all :WHERE literals of RULE, in order, read exactly."
+      (documentation 'rule-variables 'function)
+      "The variables of RULE, by first occurrence over its form.")
+
 (defmethod print-object ((rule rule) stream)
   (print-unreadable-object (rule stream :type t)
     (format stream "~S" (rule-form rule))))
@@ -65,7 +76,8 @@ or of a built-in is in a positive atom."
 (defun parse-rule (form)
   "Read FORM, (rule HEAD :- literal...), into a RULE; a RULE is returned as it is. Signals
 CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED, :NON-LINEAR, :UNSAFE) and CONSTRAINT-LOGIC-UNSUPPORTED
-(:STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES, :RULE-KIND)."
+(:STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES, :RULE-KIND). :WHERE is the name of the constraint literal
+only: :WHERE literals with no :- before them, and an atom of the relation :WHERE, are :MALFORMED."
   (when (typep form 'rule)
     (return-from parse-rule form))
   (flet ((malformed ()
@@ -80,12 +92,23 @@ CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED, :NON-LINEAR, :UNSAFE) and CONSTRAINT-
                                             form))
                        (lp:logic-syntax-error () (malformed))))
            (constraints (progn
+                          ;; a :where literal is a body literal: the :- comes before the first of them
+                          (unless (or (null wheres)
+                                      (member :- (ldiff literals (member-if #'where-literal-p literals))))
+                            (malformed))
                           (unless (every #'proper-list-p wheres) (malformed))
                           (check-constraints (loop for literal in wheres append (rest literal)) form)))
            (head (lp:rule-head ordinary))
            (body (lp:rule-body ordinary)))
       (unless (eq (lp:rule-kind ordinary) :normal)
         (error 'constraint-logic-unsupported :feature :rule-kind :form form))
+      ;; :where is no relation: not of the head, and not of a negated atom (a positive one is a :where literal)
+      (when (or (eq (lp:atom-relation head) :where)
+                (some (lambda (literal)
+                        (and (negated-literal-p literal)
+                             (eq (lp:atom-relation (second literal)) :where)))
+                      body))
+        (malformed))
       (check-body-literals body)
       (unless (safe-rule-p head body constraints)
         (error 'constraint-logic-syntax-error :reason :unsafe :form form))

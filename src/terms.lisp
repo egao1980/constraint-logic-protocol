@@ -16,9 +16,11 @@
     (nreverse variables)))
 
 (defun flat-atom-p (form)
-  "True when FORM, read exactly, is an atom of logic-protocol whose arguments are constants and variables."
+  "True when FORM, read exactly, is an atom of logic-protocol whose arguments are constants and variables, of a
+relation other than :WHERE: that name is the constraint literal's."
   (let ((form (lp:exact-form form)))
     (and (lp:logic-atom-p form)
+         (not (eq (lp:atom-relation form) :where))
          (notany #'consp (lp:atom-args form)))))
 
 (defun canonical-name (index)
@@ -69,22 +71,31 @@ rationals by value, symbols by name), lists element by element with a proper pre
   "True when CONSTRAINT, (relation e e), has a non-number where a number is needed. Such a constraint does not hold."
   (some #'non-number-leaf-p (rest constraint)))
 
+(defun proper-expression-p (expression)
+  "True when EXPRESSION, any tree, has no list that ends in something else than NIL."
+  (or (atom expression)
+      (and (proper-list-p expression)
+           (every #'proper-expression-p expression))))
+
 (defun placeholder-expression (expression)
-  "EXPRESSION with every operand that is not a number replaced by a variable, so that its linearity alone is read."
+  "EXPRESSION with every operand that is neither a number nor a variable replaced by a variable, so that its
+linearity alone is read. A number stays, also one that is not a finite real: optimize-protocol refuses it."
   (cond ((consp expression) (cons (first expression) (mapcar #'placeholder-expression (rest expression))))
-        ((or (rationalp expression) (lp:logic-variable-p expression)) expression)
+        ((or (numberp expression) (lp:logic-variable-p expression)) expression)
         (t '?constant)))
 
 (defun check-constraints (constraints carrier)
   "Check CONSTRAINTS, the elements of a :WHERE, in order; returns them read exactly. CARRIER is the form a
-:MALFORMED error carries. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED, :NON-LINEAR) and
-CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
+:MALFORMED error carries. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED: not a list of relations of two
+expressions, or an expression with a dotted list; :NON-LINEAR: an expression that is not linear, or a number in
+it that is not a finite real) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
   (unless (and (proper-list-p constraints)
                (every (lambda (constraint)
                         (and (consp constraint)
                              (proper-list-p constraint)
                              (= (length constraint) 3)
-                             (member (first constraint) '(<= >= = < > /=))))
+                             (member (first constraint) '(<= >= = < > /=))
+                             (every #'proper-expression-p (rest constraint))))
                       constraints))
     (error 'constraint-logic-syntax-error :reason :malformed :form carrier))
   (loop for given in constraints
@@ -92,9 +103,27 @@ CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
         do (when (member (first constraint) '(< > /=))
              (error 'constraint-logic-unsupported :feature :strict-inequality :form given))
            ;; a symbol or a string where a number is needed is not a defect of the form: the constraint does
-           ;; not hold. Only the shape of the expressions is read here.
+           ;; not hold. Only the shape of the expressions and their numbers are read here.
            (handler-case (dolist (side (rest constraint))
                            (op:linear-form (placeholder-expression side)))
              (op:optimize-syntax-error ()
                (error 'constraint-logic-syntax-error :reason :non-linear :form given)))
         collect constraint))
+
+(defun check-expression (expression variables)
+  "EXPRESSION read exactly, when it is a linear expression over VARIABLES and numbers. Signals
+CONSTRAINT-LOGIC-SYNTAX-ERROR with EXPRESSION as given: :MALFORMED when it has a dotted list, else :NON-LINEAR
+(not linear, a number that is not a finite real, a constant that is not a number, a variable that is not one of
+VARIABLES)."
+  (unless (proper-expression-p expression)
+    (error 'constraint-logic-syntax-error :reason :malformed :form expression))
+  (let ((exact (lp:exact-form expression)))
+    (labels ((operands-known-p (e)
+               (cond ((consp e) (every #'operands-known-p (rest e)))
+                     ((rationalp e) t)
+                     (t (and (member e variables) t)))))
+      (unless (and (operands-known-p exact)
+                   (handler-case (progn (op:linear-form exact) t)
+                     (op:optimize-syntax-error () nil)))
+        (error 'constraint-logic-syntax-error :reason :non-linear :form expression)))
+    exact))

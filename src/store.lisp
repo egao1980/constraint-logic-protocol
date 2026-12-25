@@ -5,8 +5,11 @@
 (defvar *constraint-store* nil
   "The default store, NIL until bound. See DEFAULT-STORE.")
 
-(defvar *store-budget* 100000
-  "The budget of a store made without one: a finite integer. The number is the implementation's.")
+(defvar *store-budget* 1000
+  "The budget of a store made without one: a finite integer. It is optimize-protocol's budget, handed to each
+operation the store asks: it counts the rows made by pairing in a projection and the steps of each solve. A
+question that runs out is undecided, never guessed. A caller with larger problems raises it, here or with
+(MAKE-STORE :BUDGET n).")
 
 (defclass store () ()
   (:documentation "Protocol class of constraint stores."))
@@ -83,10 +86,11 @@ OPTIMIZE-PROTOCOL:*OPTIMIZE-BACKEND* as it is then) and BUDGET, or the store's o
 (defun written-bounds (variable-specs)
   "The bounds of the variables of a projected problem as constraints: per variable (>= v L), then (<= v U)."
   (loop for spec in variable-specs
-        append (destructuring-bind (name &key lower upper &allow-other-keys)
-                   (if (consp spec) spec (list spec))
-                 (append (and lower (list (list '>= name lower)))
-                         (and upper (list (list '<= name upper)))))))
+        for name = (op:variable-name spec)
+        for lower = (op:variable-lower spec)
+        for upper = (op:variable-upper spec)
+        append (append (and lower (list (list '>= name lower)))
+                       (and upper (list (list '<= name upper))))))
 
 (defmethod store-project ((store linear-store) constraints variables &key budget)
   (multiple-value-bind (projected status)
