@@ -1,6 +1,6 @@
 (in-package #:constraint-logic-protocol)
 
-;;; Conditions (complete: they are declarations). The functions below them are stubs of the contract.
+;;; Conditions, and the two functions that go with their restarts.
 
 (define-condition constraint-logic-error (error) ()
   (:documentation "The root of this protocol's errors."))
@@ -42,19 +42,23 @@
   (:documentation "Not an error. REASON is :STEPS (the step budget of an evaluation) or :STORE (the store could
 not decide a question within its budget). Restart STORE-VALUE."))
 
-(defmacro define-stub (name lambda-list documentation)
-  "A function of the contract that is not implemented yet. The solver replaces each one and deletes this."
-  (let ((variables (loop for x in lambda-list
-                         unless (member x lambda-list-keywords)
-                           collect (if (consp x) (first x) x))))
-    `(defun ,name ,lambda-list
-       ,documentation
-       (declare (ignorable ,@variables))
-       (error "constraint-logic-protocol: not implemented: ~(~A~)" ',name))))
+(defun use-backend (backend &optional condition)
+  "Invoke the restart USE-BACKEND with BACKEND, as CL:USE-VALUE does. NIL when there is none."
+  (let ((restart (find-restart 'use-backend condition)))
+    (when restart
+      (invoke-restart restart backend))))
 
-(define-stub use-backend (backend &optional condition)
-  "Invoke the restart USE-BACKEND with BACKEND, as CL:USE-VALUE does. NIL when there is none.")
+(defun read-allowance ()
+  "Ask for a number on *QUERY-IO*: the arguments of an interactive STORE-VALUE."
+  (format *query-io* "~&Allowance (a non-negative integer): ")
+  (force-output *query-io*)
+  (list (read *query-io*)))
 
-(define-stub signal-budget-exceeded (reason budget)
+(defun signal-budget-exceeded (reason budget)
   "For backends. Signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with REASON (:STEPS or :STORE) and BUDGET inside a
-STORE-VALUE restart. The allowance a handler gave, or NIL when nobody handled it.")
+STORE-VALUE restart. The allowance a handler gave, or NIL when nobody handled it."
+  (restart-case (signal 'constraint-logic-budget-exceeded :reason reason :budget budget)
+    (store-value (allowance)
+      :report "Go on with a further allowance."
+      :interactive read-allowance
+      allowance)))

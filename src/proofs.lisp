@@ -16,11 +16,25 @@ added, the ground atoms that had to be absent (NEGATED) and the ground BUILTINS 
   (negated nil :read-only t)
   (builtins nil :read-only t))
 
-(define-stub proof-base-facts (proof)
-  "The base facts at the leaves of PROOF, each once, sorted by CONSTRAINED-FACT<.")
+(defun proof-base-facts (proof)
+  "The base facts at the leaves of PROOF, each once, sorted by CONSTRAINED-FACT<."
+  (let ((facts '()))
+    (labels ((walk (proof)
+               (if (null (proof-rule proof))
+                   (pushnew (proof-fact proof) facts :test #'constrained-fact=)
+                   (mapc #'walk (proof-premises proof)))))
+      (walk proof))
+    (sort facts #'constrained-fact<)))
 
-(define-stub proof-rules (proof)
-  "The distinct rules (EQ) PROOF applies, in the order a depth-first walk first meets them, the root's first.")
+(defun proof-rules (proof)
+  "The distinct rules (EQ) PROOF applies, in the order a depth-first walk first meets them, the root's first."
+  (let ((rules '()))
+    (labels ((walk (proof)
+               (when (proof-rule proof)
+                 (pushnew (proof-rule proof) rules :test #'eq))
+               (mapc #'walk (proof-premises proof))))
+      (walk proof))
+    (nreverse rules)))
 
 (defstruct (why-not (:constructor make-why-not (&key fact reasons))
                     (:copier nil)

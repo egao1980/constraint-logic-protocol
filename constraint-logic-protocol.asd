@@ -9,9 +9,10 @@
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
+               (:file "terms")
+               (:file "store")
                (:file "rules")
                (:file "facts")
-               (:file "store")
                (:file "analysis")
                (:file "backend")
                (:file "proofs")
