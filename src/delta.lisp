@@ -48,7 +48,8 @@ before a write, the delta of the write gives the facts after it."
 
 (defun constrained-fact-form (fact)
   "FACT as a form that :FACTS, :ASSERT and :RETRACT read back: its pattern when it has no constraint, else
-(:constrained PATTERN constraint...). A fresh list."
+(:constrained PATTERN constraint...). A fresh list. With an integer variable that has no bound the store may leave
+the form undecided when it is read back."
   (let ((pattern (copy-tree (constrained-fact-pattern fact)))
         (constraints (copy-tree (constrained-fact-constraints fact))))
     (if constraints

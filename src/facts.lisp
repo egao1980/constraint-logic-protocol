@@ -204,7 +204,9 @@ CANONICAL-FACT. It asks at most one integer search, and two for each variable of
 CONSTRAINTS are checked as those of a rule: CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED with CONSTRAINTS as given,
 :NON-LINEAR with the constraint) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY with the constraint;
 :INTEGER-ELIMINATION with CONSTRAINTS, when an integer variable that is not in PATTERN cannot be eliminated
-exactly)."
+exactly). Two variables that are equal at every integer point but not in the relaxation are not merged. The
+canonical form of a canonical fact is itself when its searches end; with an integer variable that has no bound it
+may be :BUDGET."
   (canonical-checked-fact pattern (check-constraints constraints constraints) store budget))
 
 (defun match-patterns (general specific)
@@ -228,7 +230,9 @@ not replaced by a symbol, a string or a keyword."
 (defun fact-covers-p (general specific &key store budget)
   "Is every ground atom of the canonical fact SPECIFIC one of GENERAL? Second value: whether it was decided. An
 integer variable of GENERAL must fall on an integer or on a variable that SPECIFIC declares, or makes by an
-equality, an integer."
+equality, an integer. True is always right. With integer variables NIL may be the answer for two facts with the
+same ground atoms: when a real variable of SPECIFIC takes only integers for another reason, or when SPECIFIC has
+two variables that are equal at every integer point only."
   (multiple-value-bind (bindings instance-p)
       (match-patterns (lp:exact-form (constrained-fact-pattern general))
                       (lp:exact-form (constrained-fact-pattern specific)))
