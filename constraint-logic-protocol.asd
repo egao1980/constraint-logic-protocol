@@ -1,16 +1,18 @@
 (defsystem "constraint-logic-protocol"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "Rules with linear constraints (constraint Datalog) on logic-protocol and optimize-protocol: :where literals, constrained facts, queries whose answers are constraint sets, explain and why-not, the constraint store, behind a CLOS backend protocol (stack-clp)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "logic-protocol" "0.9.0")
-               (:version "optimize-protocol" "0.6.0"))
+               (:version "optimize-protocol" "0.8.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
                (:file "terms")
+               (:file "kinds")
                (:file "store")
+               (:file "projection")
                (:file "rules")
                (:file "facts")
                (:file "delta")
@@ -22,13 +24,17 @@
   :in-order-to ((test-op (test-op "constraint-logic-protocol/tests"))))
 
 (defsystem "constraint-logic-protocol/conformance"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "The conformance suite every constraint-logic-protocol backend runs on itself; logic-backend-datalog and optimize-backend-simplex are its oracles"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("constraint-logic-protocol"
                (:version "logic-backend-datalog" "0.8.1")
-               (:version "optimize-backend-simplex" "0.3.0")
+               (:version "optimize-backend-simplex" "0.4.0")
+               ;; the zero-one backend of a store, in the suite only: the protocol does not load it
+               "optimize-protocol/sat"
+               (:version "sat-protocol" "0.6.1")
+               (:version "sat-backend-cdcl" "0.5.0")
                (:version "rove" "0.15.1"))
   :serial t
   :pathname "tests/conformance"
@@ -40,16 +46,18 @@
                (:file "explain")
                (:file "conditions")
                (:file "review")
-               (:file "update")))
+               (:file "update")
+               (:file "kinds")))
 
 (defsystem "constraint-logic-protocol/tests"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "constraint-logic-protocol's own tests, on a stand-in backend where one is needed"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("constraint-logic-protocol"
                "constraint-logic-protocol/conformance"
-               (:version "optimize-backend-simplex" "0.3.0")
+               (:version "optimize-backend-simplex" "0.4.0")
+               "optimize-protocol/acceptance"
                (:version "rove" "0.15.1"))
   :serial t
   :pathname "tests"
@@ -65,6 +73,9 @@
                (:file "review")
                (:file "review2")
                (:file "update")
+               (:file "kinds")
+               (:file "kinds-store")
+               (:file "review3")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)

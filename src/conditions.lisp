@@ -2,6 +2,33 @@
 
 ;;; Conditions, and the two functions that go with their restarts.
 
+(defun tree-form-p (form)
+  "True when FORM is conses over symbols, numbers, characters and strings with no cycle; parts may be shared. Any
+other object is not looked into, so it makes the answer NIL."
+  (let ((states (make-hash-table :test 'eq)))
+    (labels ((visit (form)
+               (let ((spine '()))
+                 (loop while (consp form)
+                       do (case (gethash form states)
+                            (:open (return-from tree-form-p nil))
+                            (:done (return)))
+                          (setf (gethash form states) :open)
+                          (push form spine)
+                          (visit (car form))
+                          (setf form (cdr form)))
+                 (unless (typep form '(or cons symbol number character string))
+                   (return-from tree-form-p nil))
+                 (dolist (cons spine) (setf (gethash cons states) :done)))))
+      (visit form)
+      t)))
+
+(defun report-form (stream form control &rest arguments)
+  "FORMAT of CONTROL and ARGUMENTS to STREAM, with labels (#1=) when FORM, one of the ARGUMENTS, may be circular: its
+report would not end without them. A form that only shares structure, as a literal rule of a compiled file does,
+prints as it reads."
+  (let ((*print-circle* (or *print-circle* (not (tree-form-p form)))))
+    (apply #'format stream control arguments)))
+
 (define-condition constraint-logic-error (error) ()
   (:documentation "The root of this protocol's errors."))
 
@@ -11,21 +38,20 @@
   (:documentation "A form that cannot be read. REASON is one of :MALFORMED, :NON-LINEAR, :UNSAFE, :NOT-GROUND,
 :INFEASIBLE-FACT.")
   (:report (lambda (condition stream)
-             (let ((*print-circle* t))            ; the form may be a circular list
-               (format stream "constraint-logic-protocol: syntax error (~(~S~)) in ~S"
-                       (constraint-logic-syntax-error-reason condition)
-                       (constraint-logic-syntax-error-form condition))))))
+             (let ((form (constraint-logic-syntax-error-form condition)))
+               (report-form stream form "constraint-logic-protocol: syntax error (~(~S~)) in ~S"
+                            (constraint-logic-syntax-error-reason condition) form)))))
 
 (define-condition constraint-logic-unsupported (constraint-logic-error)
   ((feature :initarg :feature :reader constraint-logic-unsupported-feature)
    (form :initarg :form :reader constraint-logic-unsupported-form))
-  (:documentation "Something 0.1.0 refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES,
-:RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN.")
+  (:documentation "Something this protocol refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS,
+:AGGREGATES, :RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN and :INTEGER-ELIMINATION (an integer variable
+that no exact step eliminates; FORM is the list of constraints).")
   (:report (lambda (condition stream)
-             (let ((*print-circle* t))
-               (format stream "constraint-logic-protocol: not supported (~(~S~)): ~S"
-                       (constraint-logic-unsupported-feature condition)
-                       (constraint-logic-unsupported-form condition))))))
+             (let ((form (constraint-logic-unsupported-form condition)))
+               (report-form stream form "constraint-logic-protocol: not supported (~(~S~)): ~S"
+                            (constraint-logic-unsupported-feature condition) form)))))
 
 (define-condition constraint-logic-unbounded-recursion (constraint-logic-error)
   ((relations :initarg :relations :reader constraint-logic-unbounded-recursion-relations))
@@ -52,11 +78,11 @@ the evaluation, see *CONSTRAINT-LOGIC-SIZE-LIMIT*). Restart STORE-VALUE."))
 nobody gave a new budget through STORE-VALUE on the CONSTRAINT-LOGIC-BUDGET-EXCEEDED (:STORE) signalled first.
 FORM is the fact form as given, BUDGET the budget of the store. The program is as it was.")
   (:report (lambda (condition stream)
-             (let ((*print-circle* t))
-               (format stream "constraint-logic-protocol: the store could not decide within its budget ~S whether ~
-                               the base fact ~S can hold"
-                       (constraint-logic-undecided-budget condition)
-                       (constraint-logic-undecided-form condition))))))
+             (let ((form (constraint-logic-undecided-form condition)))
+               (report-form stream form
+                            "constraint-logic-protocol: the store could not decide within its budget ~S whether ~
+                             the base fact ~S can hold"
+                            (constraint-logic-undecided-budget condition) form)))))
 
 (setf (documentation 'constraint-logic-syntax-error-form 'function)
       "The form a CONSTRAINT-LOGIC-SYNTAX-ERROR is about: for :MALFORMED the form that was given, for :UNSAFE the
@@ -67,10 +93,11 @@ for :INFEASIBLE-FACT the fact form."
 :INFEASIBLE-FACT."
       (documentation 'constraint-logic-unsupported-feature 'function)
       "What a CONSTRAINT-LOGIC-UNSUPPORTED refuses: :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES, :RULE-KIND,
-:CONSTRAINT-NEGATION or :CONSTRAINT-BUILTIN."
+:CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN or :INTEGER-ELIMINATION."
       (documentation 'constraint-logic-unsupported-form 'function)
       "The form a CONSTRAINT-LOGIC-UNSUPPORTED is about: the constraint for :STRICT-INEQUALITY, the rule form for
-:RULE-KIND, the literal, as it was given, for the other features."
+:RULE-KIND, the list of constraints for :INTEGER-ELIMINATION, the literal, as it was given, for the other
+features."
       (documentation 'constraint-logic-unbounded-recursion-relations 'function)
       "The budgeted relations of a CONSTRAINT-LOGIC-UNBOUNDED-RECURSION: those of the recursive components that
 have an open position."

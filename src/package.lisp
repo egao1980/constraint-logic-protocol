@@ -44,4 +44,7 @@
    ;; the backend side
    #:constraint-logic-backend #:backend-capabilities #:backend-evaluate #:backend-facts
    #:backend-explain #:backend-why-not #:signal-budget-exceeded #:call-deciding
-   #:backend-update))
+   #:backend-update
+   #:store-zero-one-backend
+   #:store-optimize
+   #:fact-optimum))

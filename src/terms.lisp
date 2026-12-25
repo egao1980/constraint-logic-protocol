@@ -75,9 +75,31 @@ rationals by value, symbols by name), lists element by element with a proper pre
         ((rationalp expression) nil)
         (t (not (lp:logic-variable-p expression)))))
 
-(defun constraint-over-non-number-p (constraint)
-  "True when CONSTRAINT, (relation e e), has a non-number where a number is needed. Such a constraint does not hold."
-  (some #'non-number-leaf-p (rest constraint)))
+(defun kind-declaration-p (constraint)
+  "True when CONSTRAINT is (:integer x) or (:boolean x)."
+  (and (member (first constraint) '(:integer :boolean)) t))
+
+(defun constant-kind-p (constraint)
+  "True when CONSTRAINT is a kind declaration over a constant: it is decided on reading."
+  (and (kind-declaration-p constraint)
+       (not (lp:logic-variable-p (second constraint)))))
+
+(defun refuted-constraint-p (constraint)
+  "True when CONSTRAINT is seen not to hold without asking a store: a kind declaration over a constant that is
+not of the kind (an integer; 0 or 1 for a Boolean), or a relation with a non-number where a number is needed."
+  (cond ((constant-kind-p constraint)
+         (let ((constant (lp:exact-form (second constraint))))
+           (not (if (eq (first constraint) :boolean)
+                    (member constant '(0 1))
+                    (integerp constant)))))
+        ((kind-declaration-p constraint) nil)
+        (t (some #'non-number-leaf-p (rest constraint)))))
+
+(defun settle-constraints (constraints)
+  "Decide what no store is needed for. Values: CONSTRAINTS without the kind declarations over constants, and
+whether one of CONSTRAINTS does not hold whatever its variables are."
+  (values (remove-if #'constant-kind-p constraints)
+          (and (some #'refuted-constraint-p constraints) t)))
 
 (defun proper-expression-p (expression)
   "True when EXPRESSION, any tree, has no list that ends in something else than NIL."
@@ -95,15 +117,19 @@ linearity alone is read. A number stays, also one that is not a finite real: opt
 (defun check-constraints (constraints carrier)
   "Check CONSTRAINTS, the elements of a :WHERE, in order; returns them read exactly. CARRIER is the form a
 :MALFORMED error carries. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED: not a list of relations of two
-expressions, or an expression with a dotted list; :NON-LINEAR: an expression that is not linear, or a number in
-it that is not a finite real) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
+expressions and of kind declarations of one variable or constant, or an expression with a dotted list;
+:NON-LINEAR: an expression that is not linear, or a number that is not a finite real) and
+CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
   (unless (and (proper-list-p constraints)
                (every (lambda (constraint)
                         (and (consp constraint)
                              (proper-list-p constraint)
-                             (= (length constraint) 3)
-                             (member (first constraint) '(<= >= = < > /=))
-                             (every #'proper-expression-p (rest constraint))))
+                             (if (kind-declaration-p constraint)
+                                 (and (= (length constraint) 2)
+                                      (atom (second constraint)))
+                                 (and (= (length constraint) 3)
+                                      (member (first constraint) '(<= >= = < > /=))
+                                      (every #'proper-expression-p (rest constraint))))))
                       constraints))
     (error 'constraint-logic-syntax-error :reason :malformed :form carrier))
   (loop for given in constraints
