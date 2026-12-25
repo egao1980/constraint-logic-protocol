@@ -28,21 +28,21 @@ The version bump to 0.2.0 (three systems), the README and the docstrings are you
 
 ## The tests
 
-`constraint-logic-protocol/tests` (Rove): 352 cases, 287 from CL0 and 65 new. `asdf:test-system "constraint-logic-protocol"` runs it. Today the 287 pass and the 65 fail, on a stub or on their own assertion.
+`constraint-logic-protocol/tests` (Rove): 352 cases, 287 from CL0 and 65 new. `asdf:test-system "constraint-logic-protocol"` runs it. Today 286 pass and 66 fail: the 65 new ones on a stub or on their own assertion, and `the-systems-are-0-2-0` until the version is bumped.
 
 | File | Cases | What |
 |---|---|---|
 | `tests/stand-in.lisp` | 0 | added: `scripted-stand-in`, a stand-in backend with scripted models that can list `:incremental` and records every `backend-update` call |
 | `tests/update.lisp` | 65 | deltas as data and their forms; `update`: order, forms of facts, canonical base facts, duplicates, the budget, every refusal with its reason and form (15 rows), the whole-program checks, `:termination :static`, an undecided base fact; writes that change nothing (8 rows); `program-delta` after each kind of write; the delta law on the stand-in; which backend function is called and with what; errors and non-local exits leave the program as it was |
-| `tests/conformance/update.lisp` | 241 | run by a backend: every write compared with a program made from nothing; 21 fixed cases and 220 generated sequences of 6 writes |
+| `tests/conformance/update.lisp` | 249 | run by a backend: every write compared with a program made from nothing; 29 fixed cases and 220 generated sequences of 6 writes; around every kind of write, what the state before answers (at the backend for one that lists `:incremental`, and through the protocol for a write that is left) |
 
-The conformance suite is loaded by this system's tests and run by the backend's. It has 363 cases now (122 + 241), about 6 to 9 s on `constraint-logic-backend-datalog` 0.1.0, which does not list `:incremental`: with a correct protocol all 363 pass on it. The two slices are done when both suites pass.
+The conformance suite is loaded by this system's tests and run by the backend's. It has 371 cases now (122 + 249), about 6 to 9 s on `constraint-logic-backend-datalog` 0.1.0, which does not list `:incremental`: with a correct protocol all 371 pass on it. The two slices are done when both suites pass.
 
-- **Done** is `cl-repo test` passing in a fresh image: the 352 cases. One sealed CL0 case cannot pass after the bump, see below.
+- **Done** is `cl-repo test` passing in a fresh image: the 352 cases.
 
-## Open with the owner
+## Decided by the owner
 
-`tests/review2.lisp`, `the-systems-are-0-1-1`, expects the version "0.1.1" of the three systems and fails at the bump to 0.2.0. It is not yours to edit. Until the owner decides, leave the version at 0.1.1 and say so in the ledger; the bump is then one commit.
+2026-12-25, "Approve all five" (cl-stack#1197). The one that is this repository's: the sealed CL0 case `the-systems-are-0-1-1` in `tests/review2.lisp` is now `the-systems-are-0-2-0` and expects "0.2.0" of the three systems. The bump is yours.
 
 ## Points the tests fix where the contract leaves room
 
@@ -63,3 +63,5 @@ The tests were written against a throwaway prototype, never committed (SBCL 2.6.
 ## What is hard
 
 Atomicity with an incremental backend: the state and the delta are replaced only after the backend returned, and the model before must still be the program's when the write is left by a signal. The budget tests of the conformance suite accept both ways a backend may charge a write.
+
+The conformance suite was also run on a throwaway incremental datalog backend in the lane's image (never committed): all 371 pass on it with the prototype of this protocol, and 13 wrong variants of it are each caught.

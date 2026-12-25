@@ -403,7 +403,7 @@
     ;; whatever the backend: evaluated from nothing, stopped at a budget, or incremental with no delta of its own
   (let* ((backend (scripted-stand-in :incremental incremental :complete-p complete-p))
          (before (list (fact '(p 1)) (band 'r 0 5) (band 's 0 5) (band 'u 2 3) (fact '(k 1))))
-         ;; r renamed, s widened, u narrowed, (t 1) kept, (p 1) gone, (p 2) and (q a) new
+         ;; r renamed, s widened, u narrowed, (k 1) kept, (p 1) gone, (p 2) and (q a) new
          (after (list (fact '(q a)) (band 's 0 9 '?y) (fact '(k 1)) (band 'u 2 5/2) (band 'r 0 5 '?z)
                       (fact '(p 2))))
          (program (scripted-program backend (list before after) :facts '((base 1)))))

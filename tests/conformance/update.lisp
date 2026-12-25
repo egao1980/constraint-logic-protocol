@@ -109,12 +109,134 @@ the write."
       (values (second form) (cddr form))
       (values form '())))
 
+(defun plain (tree)
+  "TREE with every constrained fact in it replaced by its form, so that EQUAL compares it."
+  (cond ((typep tree 'constrained-fact) (fact-form tree))
+        ((consp tree) (cons (plain (car tree)) (plain (cdr tree))))
+        (t tree)))
+
+(defun model-answers (model rules atoms)
+  "What MODEL, a model of the backend under test, answers, as lists: its facts with the proof of each, the
+facts of each relation, and for each of the ground ATOMS the why-not of the backend."
+  (list (model-summary model)
+        (mapcar (lambda (relation) (fact-forms (backend-facts *backend* model :relation relation)))
+                (relations-of (backend-facts *backend* model)))
+        (mapcar (lambda (atom)
+                  (multiple-value-bind (why decided-p) (backend-why-not *backend* model rules atom (exact-store))
+                    (list atom decided-p
+                          (and why
+                               (plain (mapcar (lambda (reason)
+                                                (list (rule-form (reason-rule reason)) (reason-kind reason)
+                                                      (reason-literal reason) (reason-index reason)
+                                                      (reason-core reason)))
+                                              (why-not-reasons why)))))))
+                atoms)))
+
+(defun program-answers (program atoms)
+  "What PROGRAM answers, as lists, with every budget signal answered: its state, its facts with the proof of
+each, HOLDS-P and the reasons of WHY-NOT for each of the ground ATOMS, and the query for every relation."
+  (call-answering-budgets
+   (lambda ()
+     (list (program-state program)
+           (fact-forms (program-facts program))
+           (mapcar (lambda (f) (proof-summary (explain program f))) (program-facts program))
+           (mapcar (lambda (atom) (list atom (holds-p program atom) (reasons program atom))) atoms)
+           (mapcar (lambda (relation) (fact-forms (whole-relation program relation)))
+                   (relations-of (program-facts program)))))))
+
+(defun leaving-after (n thunk)
+  "Call THUNK with the first N budget signals answered by a large allowance and the next one leaving it by a
+non-local exit. Values: those of THUNK, or NIL and :left."
+  (let ((count 0))
+    (block leaving
+      (handler-bind ((constraint-logic-budget-exceeded
+                       (lambda (c)
+                         (cond ((< count n) (incf count) (store-value 100000 c))
+                               (t (return-from leaving (values nil :left)))))))
+        (funcall thunk)))))
+
+(defun budgeted-relations (rules base)
+  (nth-value 1 (check-termination rules :facts base)))
+
+(defun backend-write-defects (rules old-base asserts retracts &key (budget 300) leave-after)
+  "What a write does to the model it starts from, on a backend that lists :incremental (NIL for another).
+RULES are checked rules, OLD-BASE the canonical base facts before, ASSERTS and RETRACTS the canonical facts of
+the write. OLD-BASE is evaluated from nothing, the write is handed to BACKEND-UPDATE with that model, and the
+laws broken are returned: :model-before when the model before answers differently afterwards (facts, proofs,
+relations, why-nots), :model-after when a complete update differs from the evaluation from nothing, :again
+when the model before is no ground for the same write a second time. LEAVE-AFTER, a number n: the first n
+budget signals of the update are answered and the next one leaves it; NIL: every signal is declined."
+  (when (incremental-p)
+    (let* ((new-base (written-base old-base asserts retracts))
+           (asserted (facts-minus new-base old-base))
+           (retracted (facts-minus old-base new-base))
+           (store (exact-store))
+           (defects '()))
+      (when (or asserted retracted)
+        (multiple-value-bind (model old-complete-p)
+            (call-answering-budgets
+             (lambda () (backend-evaluate *backend* rules old-base store :budget budget
+                                                                         :budgeted (budgeted-relations rules old-base))))
+          (when (eq old-complete-p t)
+            (let* ((atoms (remove-duplicates
+                           (loop for f in (append (backend-facts *backend* model) asserted retracted)
+                                 append (probe-points f))
+                           :test #'equal))
+                   (answers (model-answers model rules atoms))
+                   (budgeted (budgeted-relations rules new-base))
+                   (expected (backend-facts *backend*
+                                            (call-answering-budgets
+                                             (lambda () (backend-evaluate *backend* rules new-base store
+                                                                          :budget budget :budgeted budgeted))))))
+              (flet ((write-it ()
+                       (backend-update *backend* model rules new-base store
+                                       :asserted asserted :retracted retracted
+                                       :budget budget :budgeted budgeted)))
+                (multiple-value-bind (new-model complete-p)
+                    (if leave-after (leaving-after leave-after #'write-it) (write-it))
+                  (unless (equal (model-answers model rules atoms) answers)
+                    (push :model-before defects))
+                  (when (and (eq complete-p t)
+                             (not (same-facts-p (backend-facts *backend* new-model) expected)))
+                    (push :model-after defects)))
+                (multiple-value-bind (again complete-p) (call-answering-budgets #'write-it)
+                  (unless (and (eq complete-p t) (same-facts-p (backend-facts *backend* again) expected))
+                    (push :again defects))
+                  (unless (equal (model-answers model rules atoms) answers)
+                    (pushnew :model-before defects))))))))
+      (nreverse defects))))
+
+(defun left-write-defects (rules base asserts retracts &key (budget 300) (leave-after '(0 1 3)))
+  "A write that is left, through the protocol. For each number n of LEAVE-AFTER: the program of RULES and the
+facts BASE is made on a store that leaves every question open (its signals answered), then the write of
+ASSERTS and RETRACTS is applied with the first n budget signals answered and the next one leaving it by a
+non-local exit. Values: the n for which the write was left and the program then answers differently than
+before (state, facts, proofs, HOLDS-P, why-nots, queries); the n for which the write was left at all."
+  (let ((defects '()) (left '()))
+    (dolist (n leave-after (values (nreverse defects) (nreverse left)))
+      (let* ((victim (call-answering-budgets
+                      (lambda () (program :rules rules :facts base :budget budget :store (exact-store 0)))))
+             (atoms (remove-duplicates (loop for f in (program-facts victim) append (probe-points f))
+                                       :test #'equal))
+             (answers (program-answers victim atoms))
+             (delta (program-delta victim)))
+        (when (eq :left (nth-value 1 (leaving-after n (lambda ()
+                                                        (update victim :assert asserts :retract retracts
+                                                                       :budget budget)))))
+          (push n left)
+          (unless (and (equal (program-answers victim atoms) answers)
+                       (eq (program-delta victim) delta))
+            (push n defects)))))))
+
 (defun run-writes (rules initial writes &key (budget 300) store-budget)
   "Make the program of RULES and the fact forms INITIAL on the backend under test and apply WRITES in order,
 each (:assert FORM), through ASSERT-FACT, (:retract FORM), through RETRACT-FACT, or (:update ASSERTS RETRACTS).
-After MAKE-PROGRAM and after every write the program is held against the oracle. With STORE-BUDGET the program
-asks a store of that budget and every budget signal is answered. Returns ((index . defects) ...) for the
-writes that broke a law, NIL when none did; the index of MAKE-PROGRAM is :make."
+After MAKE-PROGRAM and after every write the program is held against the oracle. Before every write the state
+before it is held against itself: the model handed to BACKEND-UPDATE (BACKEND-WRITE-DEFECTS) and, for every
+third write, a program that the write is left from (LEFT-WRITE-DEFECTS). With STORE-BUDGET the program asks a
+store of that budget and every budget signal is answered, and the state before is not looked at. Returns
+((index . defects) ...) for the writes that broke a law, NIL when none did; the index of MAKE-PROGRAM is
+:make."
   (flet ((run ()
            (let* ((base (written-base '() (mapcar #'base-fact initial) '()))
                   (program (if store-budget
@@ -126,7 +248,19 @@ writes that broke a law, NIL when none did; the index of MAKE-PROGRAM is :make."
                       (let ((defects (write-defects program
                                                     (program :rules rules :facts base :budget budget)
                                                     before delta)))
-                        (when defects (push (cons index defects) report)))))
+                        (when defects (push (cons index defects) report))))
+                    (check-before (index asserts retracts)
+                      (unless store-budget
+                        (let ((defects (append (backend-write-defects (program-rules program) base
+                                                                      (mapcar #'base-fact asserts)
+                                                                      (mapcar #'base-fact retracts)
+                                                                      :budget budget
+                                                                      :leave-after (and (oddp index) (floor index 2)))
+                                               (when (= 1 (mod index 3))
+                                                 (and (left-write-defects rules base asserts retracts
+                                                                          :budget budget :leave-after '(1 4))
+                                                      (list :left))))))
+                          (when defects (push (cons index defects) report))))))
                (check :make (program-delta program) '())
                (loop for (kind . arguments) in writes
                      for index from 0
@@ -134,6 +268,7 @@ writes that broke a law, NIL when none did; the index of MAKE-PROGRAM is :make."
                           (ecase kind
                             (:update
                              (destructuring-bind (asserts retracts) arguments
+                               (check-before index asserts retracts)
                                (setf base (written-base base
                                                         (mapcar #'base-fact asserts)
                                                         (mapcar #'base-fact retracts)))
@@ -141,11 +276,13 @@ writes that broke a law, NIL when none did; the index of MAKE-PROGRAM is :make."
                                       (update program :assert asserts :retract retracts :budget budget)
                                       before)))
                             (:assert
+                             (check-before index (list (first arguments)) '())
                              (setf base (written-base base (list (base-fact (first arguments))) '()))
                              (multiple-value-bind (atom where) (split-fact-form (first arguments))
                                (assert-fact program atom :where where :budget budget))
                              (check index (program-delta program) before))
                             (:retract
+                             (check-before index '() (list (first arguments)))
                              (setf base (written-base base '() (list (base-fact (first arguments)))))
                              (multiple-value-bind (atom where) (split-fact-form (first arguments))
                                (retract-fact program atom :where where :budget budget))
@@ -209,24 +346,52 @@ of two variables, and above them a ground join and a negation.")
       (ok (null (holds-p program '(in 6))))
       (ok (eq t (holds-p program '(in 7)))))))
 
+(deftest a-derived-fact-that-was-covered-comes-back
+  ;; (in ?x) for 0..10 follows from iv and covers (in ?x) for 2..5, which follows from jv and (in 7) from kv.
+  ;; Neither base fact covers the other: with iv retracted the two derived facts come back from base facts
+  ;; that were there all along.
+  (let* ((rules '((rule (in ?x) :- (iv ?x)) (rule (in ?x) :- (jv ?x)) (rule (in ?x) :- (kv ?x))
+                  (rule (twice ?y) :- (in ?x) (:where (= ?y (* 2 ?x))))))
+         (facts (list (band 'iv 0 10) (band 'jv 2 5) '(kv 7)))
+         (program (program :rules rules :facts facts)))
+    (ok (same-facts-p (program-facts program :relation 'in) (list (fact '(in ?x) '(>= ?x 0) '(<= ?x 10)))))
+    (ok (same-facts-p (program-facts program :relation 'twice)
+                      (list (fact '(twice ?y) '(>= ?y 0) '(<= ?y 20)))))
+    (let ((before (program-facts program))
+          (delta (update program :retract (list (band 'iv 0 10)))))
+      (ok (same-facts-p (program-facts program :relation 'in)
+                        (list (fact '(in ?x) '(>= ?x 2) '(<= ?x 5)) (fact '(in 7)))))
+      (ok (same-facts-p (program-facts program :relation 'twice)
+                        (list (fact '(twice ?y) '(>= ?y 4) '(<= ?y 10)) (fact '(twice 14)))))
+      (ok (delta-law-p before (program-facts program) delta))
+      (ok (= 4 (length (delta-added delta))))
+      (ok (= 3 (length (delta-removed delta))))
+      (ok (every-fact-has-a-proof-p program))
+      (ok (eq t (holds-p program '(in 7))))
+      (ok (null (holds-p program '(in 6)))))
+    (ok (null (run-writes rules facts `((:retract ,(band 'iv 0 10)) (:assert ,(band 'iv 0 10))
+                                        (:update () (,(band 'jv 2 5) (kv 7)))
+                                        (:retract ,(band 'iv 0 10))))))))
+
 (deftest a-fact-with-another-derivation-stays
   ;; (path 1 3) follows from (edge 1 3) and from the two edges through 2: retracting either way
   ;; leaves it, and the proof it has afterwards rests on base facts of the program only
-  (dolist (retracted '((edge 1 3) (edge 1 2) (edge 2 3)))
-    (let* ((program (program :rules *closure-rules* :facts '((edge 1 2) (edge 2 3) (edge 1 3))))
+  (dolist (form '((edge 1 3) (edge 1 2) (edge 2 3)))
+    (let* ((retracted (format nil "retracting ~S" form))
+           (program (program :rules *closure-rules* :facts '((edge 1 2) (edge 2 3) (edge 1 3))))
            (before (program-facts program))
-           (delta (update program :retract (list retracted))))
+           (delta (update program :retract (list form))))
       (ok (eq t (holds-p program '(path 1 3))) retracted)
       (ok (delta-law-p before (program-facts program) delta) retracted)
       (ok (not (member (fact '(path 1 3)) (delta-removed delta) :test #'constrained-fact=)) retracted)
       (ok (null (delta-added delta)) retracted)
-      (ok (= (length (delta-removed delta)) (if (equal retracted '(edge 1 3)) 1 2)) retracted)
+      (ok (= (length (delta-removed delta)) (if (equal form '(edge 1 3)) 1 2)) retracted)
       (let ((proof (explain program '(path 1 3))))
         (ok (check-proof program proof) retracted)
         (ok (every (lambda (leaf) (member leaf (program-base-facts program) :test #'constrained-fact=))
                    (proof-base-facts proof))
             retracted)
-        (ok (not (member (base-fact retracted) (proof-base-facts proof) :test #'constrained-fact=))
+        (ok (not (member (base-fact form) (proof-base-facts proof) :test #'constrained-fact=))
             retracted))))
   ;; and with the last derivation gone, the fact goes
   (let* ((program (program :rules *closure-rules* :facts '((edge 1 2) (edge 2 3) (edge 1 3))))
@@ -565,6 +730,37 @@ of two variables, and above them a ground join and a negation.")
                               (program-facts (program :rules *interval-rules*
                                                       :facts (remove '(off 1) initial :test #'equal)))))
             (ok (equal (model-summary model) summary))))))))
+
+(defparameter *kinds-of-writes*
+  `((:assert ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1)) (,(band 'iv 7 9) (mark b 8)) () 300)
+    (:retract ,*interval-rules* (,(band 'iv 2 5) ,(band 'iv 7 9) (mark a 3) (off 1)) () (,(band 'iv 7 9)) 300)
+    (:batch ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1))
+            (,(band 'iv 1 3) (mark c 8)) (,(band 'iv 2 5) (off 1)) 300)
+    (:stopped-at-its-budget (,*chain-rule*) ((n a 0) (lim a 5)) ((n b 0) (lim b 8)) () 3)
+    (:below-negation ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (mark b 11))
+                     (,(band 'iv 10 12)) (,(band 'iv 2 5)) 300)
+    (:covered-facts-come-back ,*interval-rules* (,(band 'iv 0 10) ,(band 'iv 2 5) (iv 7) (mark a 3))
+                              () (,(band 'iv 0 10)) 300)
+    (:a-fact-that-widens ,*widen-rules* ((r 3) (probe 2) (probe 5)) ((r 1)) () 300))
+  "One write of each kind: (kind rules facts asserts retracts budget).")
+
+(deftest-parametrize the-state-before-a-write-answers-as-before
+    ((kind rules initial asserts retracts budget) :rows *kinds-of-writes*)
+  (let ((kind (string-downcase kind))
+        (checked (program-rules (program :rules rules :facts initial :budget 300)))
+        (base (mapcar #'base-fact initial))
+        (asserted (mapcar #'base-fact asserts))
+        (retracted (mapcar #'base-fact retracts)))
+    ;; at the backend: the model handed to BACKEND-UPDATE answers as before, whether the update ran to its
+    ;; end, stopped at its budget or was left at the n-th signal
+    (ok (null (backend-write-defects checked base asserted retracted :budget budget)) kind)
+    (dolist (n '(0 1 2 4 8))
+      (ok (null (backend-write-defects checked base asserted retracted :budget budget :leave-after n)) kind))
+    ;; through the protocol: a write that is left leaves a program that answers as before
+    (multiple-value-bind (defects left)
+        (left-write-defects rules initial asserts retracts :leave-after '(0 1 2 4 8 16))
+      (ok (null defects) kind)
+      (ok left kind))))
 
 ;;; Generated sequences of writes
 
