@@ -3,8 +3,16 @@
 ;;; Forms: variables, renaming, the order on forms, and the checks every constraint list goes through.
 
 (defun proper-list-p (form)
-  "True when FORM is a list that ends in NIL."
-  (and (listp form) (null (cdr (last form)))))
+  "True when FORM is a list that ends in NIL: neither dotted nor circular."
+  (do ((fast form (cddr fast))
+       (slow form (cdr slow))
+       (startp t nil))
+      (nil)
+    (cond ((null fast) (return t))
+          ((atom fast) (return nil))
+          ((and (eq fast slow) (not startp)) (return nil))
+          ((null (cdr fast)) (return t))
+          ((atom (cdr fast)) (return nil)))))
 
 (defun form-variables (form)
   "The logic variables of FORM, any tree, by first occurrence."

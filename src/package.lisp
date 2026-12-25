@@ -22,6 +22,10 @@
    #:program #:make-program #:program-rules #:program-base-facts #:program-backend #:program-store
    #:program-facts #:program-complete-p #:program-steps #:program-termination
    #:assert-fact #:retract-fact #:query #:holds-p #:explain #:why-not
+   ;; writes and deltas (CL1)
+   #:update #:program-delta
+   #:delta #:make-delta #:delta-added #:delta-removed #:delta-empty-p #:apply-delta
+   #:constrained-fact-form #:delta-form
    ;; proofs and reasons
    #:proof #:make-proof #:proof-fact #:proof-rule #:proof-premises #:proof-bindings #:proof-constraints
    #:proof-negated #:proof-builtins #:proof-base-facts #:proof-rules
@@ -39,4 +43,5 @@
    #:use-backend
    ;; the backend side
    #:constraint-logic-backend #:backend-capabilities #:backend-evaluate #:backend-facts
-   #:backend-explain #:backend-why-not #:signal-budget-exceeded #:call-deciding))
+   #:backend-explain #:backend-why-not #:signal-budget-exceeded #:call-deciding
+   #:backend-update))

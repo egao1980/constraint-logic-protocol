@@ -46,6 +46,28 @@ pattern first."
       (and (equal pattern-a pattern-b)
            (equal constraints-a constraints-b)))))
 
+(defun fact-key (fact)
+  "A key for EQUAL tables: two facts are CONSTRAINED-FACT= exactly when their keys are EQUAL."
+  (multiple-value-call #'cons (renamed-fact fact)))
+
+(defun fact-table (facts)
+  "A table with the FACT-KEY of each of FACTS."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (fact facts table)
+      (setf (gethash (fact-key fact) table) t))))
+
+(defun in-fact-table-p (fact table)
+  "True when a fact CONSTRAINED-FACT= to FACT is in TABLE, a FACT-TABLE."
+  (values (gethash (fact-key fact) table)))
+
+(defun new-facts (facts table)
+  "Those of FACTS that are not in TABLE, a FACT-TABLE, each once and in order. They are added to TABLE."
+  (loop for fact in facts
+        for key = (fact-key fact)
+        unless (gethash key table)
+          collect fact
+          and do (setf (gethash key table) t)))
+
 (defun constrained-fact< (a b)
   "A total order on constrained facts that does not depend on the names of the variables."
   (multiple-value-bind (pattern-a constraints-a) (renamed-fact a)

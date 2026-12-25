@@ -18,18 +18,20 @@ fact: (STORE-VALUE n) makes N bits the limit for the rest of that evaluation; no
 stops as it does for an exceeded step budget. The number is the implementation's.")
 
 (defstruct (program-state (:constructor make-program-state
-                                        (rules base-facts model complete-p steps termination budgeted))
+                                        (rules base-facts model complete-p steps termination budgeted delta))
                           (:copier nil)
                           (:predicate nil))
   "What one write left: the checked RULES, the canonical BASE-FACTS, the MODEL the backend returned with
-COMPLETE-P and STEPS, and the TERMINATION of the program with its BUDGETED relations. Immutable."
+COMPLETE-P and STEPS, the TERMINATION of the program with its BUDGETED relations, and the DELTA from the model
+before the write to MODEL. Immutable."
   (rules nil :read-only t)
   (base-facts nil :read-only t)
   (model nil :read-only t)
   (complete-p nil :read-only t)
   (steps nil :read-only t)
   (termination nil :read-only t)
-  (budgeted nil :read-only t))
+  (budgeted nil :read-only t)
+  (delta nil :read-only t))
 
 (defclass program ()
   ((backend :initarg :backend :reader program-backend
@@ -153,34 +155,78 @@ the program needs a step budget, signals CONSTRAINT-LOGIC-UNBOUNDED-RECURSION wi
         (cerror "Go on under the step budget." 'constraint-logic-unbounded-recursion :relations budgeted))
       (values (if budgeted :budget :static) budgeted))))
 
-(defun evaluate-program (program backend rules base-facts budget)
-  "Check the whole program of RULES and BASE-FACTS, evaluate it from nothing through BACKEND and install the
-result in PROGRAM. Nothing of PROGRAM changes before the backend has returned, so a write that signals an error
-leaves it as it was. Returns PROGRAM."
+(defun change-base-facts (old retract assert)
+  "The base facts OLD without RETRACT and then with ASSERT, all canonical. Values: the new base facts, those
+added, each once and in the order given, and those removed. A fact in both lists is not removed."
+  (let ((retracted (fact-table retract))
+        (asserted (fact-table assert)))
+    (flet ((goes-p (fact)
+             (and (in-fact-table-p fact retracted)
+                  (not (in-fact-table-p fact asserted)))))
+      (let* ((kept (remove-if #'goes-p old))
+             (added (new-facts assert (fact-table kept))))
+        (values (append kept added) added (remove-if-not #'goes-p old))))))
+
+(defun next-state (backend store request before rules base-facts asserted retracted budget)
+  "The PROGRAM-STATE of RULES over BASE-FACTS, checked as a whole under the termination REQUEST and then
+evaluated: by BACKEND-UPDATE from the state BEFORE when BACKEND is incremental and BEFORE is complete, else from
+nothing. BEFORE is NIL for a new program. ASSERTED and RETRACTED are the base facts added and removed. Changes
+nothing: the caller installs the state."
   (check-type budget (or null (integer 0)))
-  (multiple-value-bind (termination budgeted)
-      (check-program rules base-facts (program-termination-request program))
-    (multiple-value-bind (model complete-p steps)
-        (backend-evaluate backend rules base-facts (program-store program)
-                          :budget (or budget *constraint-logic-budget*)
-                          :budgeted budgeted)
+  (multiple-value-bind (termination budgeted) (check-program rules base-facts request)
+    (let ((budget (or budget *constraint-logic-budget*))
+          (incremental-p (and before
+                              (program-state-complete-p before)
+                              (member :incremental (backend-capabilities backend))))
+          ;; read before the backend is called: the difference must not rest on what the backend does to a model
+          (facts-before (and before (backend-facts backend (program-state-model before)))))
+      (multiple-value-bind (model complete-p steps delta)
+          (if incremental-p
+              (backend-update backend (program-state-model before) rules base-facts store
+                              :asserted asserted :retracted retracted
+                              :budget budget :budgeted budgeted)
+              (multiple-value-bind (model complete-p steps)
+                  (backend-evaluate backend rules base-facts store :budget budget :budgeted budgeted)
+                (values model complete-p steps nil)))
+        (check-type delta (or null delta))
+        (make-program-state rules base-facts model (and complete-p t) steps termination budgeted
+                            (or delta (facts-difference facts-before (backend-facts backend model))))))))
+
+(defun unchanged-state (state)
+  "STATE after a write that changed no base fact: the same with an empty delta."
+  (make-program-state (program-state-rules state) (program-state-base-facts state)
+                      (program-state-model state) (program-state-complete-p state)
+                      (program-state-steps state) (program-state-termination state)
+                      (program-state-budgeted state) (make-delta)))
+
+(defun write-base-facts (program retract assert budget)
+  "The one write of a program that exists: remove the canonical facts RETRACT, then add the canonical facts
+ASSERT, and evaluate once when that changes the base facts. Returns the new PROGRAM-STATE. Installing it is the
+last thing done, so a write that is refused, signals an error or is left leaves PROGRAM as it was."
+  (let ((state (program-state program)))
+    (multiple-value-bind (base-facts added removed)
+        (change-base-facts (program-state-base-facts state) retract assert)
       (setf (program-state program)
-            (make-program-state rules base-facts model (and complete-p t) steps termination budgeted))
-      program)))
+            (if (or added removed)
+                (next-state (program-backend program) (program-store program)
+                            (program-termination-request program) state (program-state-rules state)
+                            base-facts added removed budget)
+                (unchanged-state state))))))
 
 (defun make-program (&key rules facts backend store budget (termination :budget))
-  "A program of RULES and FACTS, checked and evaluated from nothing through the backend."
+  "A program of RULES and FACTS, checked and evaluated from nothing through the backend. Its PROGRAM-DELTA has
+the whole model as added."
   (check-type termination (member :static :budget))
   (let* ((store (or store (default-store)))
          (rules (mapcar #'parse-rule rules))
-         (base-facts (let ((base-facts '()))
-                       (dolist (form facts (nreverse base-facts))
-                         (pushnew (read-fact form store) base-facts :test #'constrained-fact=))))
+         (base-facts (new-facts (loop for form in facts collect (read-fact form store))
+                                (fact-table '())))
          ;; the backend is resolved after the program was read: a program that is refused reports its own
          ;; defect first
-         (backend (resolve-backend backend))
-         (program (make-instance 'program :backend backend :store store :termination termination)))
-    (evaluate-program program backend rules base-facts budget)))
+         (backend (resolve-backend backend)))
+    (make-instance 'program :backend backend :store store :termination termination
+                            :state (next-state backend store termination nil rules base-facts
+                                               base-facts '() budget))))
 
 (defun program-rules (program)
   "The rules of PROGRAM, as RULE objects, in order."
@@ -218,27 +264,18 @@ leaves it as it was. Returns PROGRAM."
     (values (program-state-termination state) (program-state-budgeted state))))
 
 (defun assert-fact (program fact &key where budget)
-  "Add the base fact FACT, an atom, under the constraints WHERE, and evaluate. Returns PROGRAM."
-  (let ((state (program-state program))
-        (new (read-fact fact (program-store program) :where where)))
-    (if (member new (program-state-base-facts state) :test #'constrained-fact=)
-        program
-        (evaluate-program program (program-backend program)
-                          (program-state-rules state)
-                          (append (program-state-base-facts state) (list new))
-                          budget))))
+  "Add the base fact FACT, an atom, under the constraints WHERE, and evaluate. Returns PROGRAM; the change of the
+model is its PROGRAM-DELTA."
+  (write-base-facts program '() (list (read-fact fact (program-store program) :where where)) budget)
+  program)
 
 (defun retract-fact (program fact &key where budget)
-  "Remove the base fact FACT under the constraints WHERE, and evaluate. Returns PROGRAM."
-  (let* ((state (program-state program))
-         ;; a fact that cannot hold is not a base fact: retracting it changes nothing
-         (old (read-fact fact (program-store program) :where where :refuse-infeasible nil)))
-    (if (and old (member old (program-state-base-facts state) :test #'constrained-fact=))
-        (evaluate-program program (program-backend program)
-                          (program-state-rules state)
-                          (remove old (program-state-base-facts state) :test #'constrained-fact=)
-                          budget)
-        program)))
+  "Remove the base fact FACT under the constraints WHERE, and evaluate. Returns PROGRAM; the change of the model
+is its PROGRAM-DELTA."
+  ;; a fact that cannot hold is not a base fact: retracting it changes nothing
+  (let ((old (read-fact fact (program-store program) :where where :refuse-infeasible nil)))
+    (write-base-facts program (and old (list old)) '() budget)
+    program))
 
 (defun agree (pattern fact-pattern fact-variables)
   "Do the atoms PATTERN, of a query, and FACT-PATTERN, of a fact whose variables FACT-VARIABLES are apart from

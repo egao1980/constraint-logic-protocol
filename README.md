@@ -2,7 +2,7 @@
 
 Rules with linear constraints (constraint Datalog) for [cl-stack](https://github.com/egao1980/cl-stack), on `logic-protocol` and `optimize-protocol` (nickname `stack-clp`). A rule body may hold `(:where constraint…)` literals; a derived fact is a pattern with a set of linear constraints over its variables; a query answers with constraint sets, not with points. Exact rational arithmetic, no tolerance.
 
-**Status:** 0.1.1 (slice CL0, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), section "CL0 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
+**Status:** 0.2.0 (slices CL0 and CL1, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), sections "CL0 contract" and "CL1 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
 
 ```lisp
 (asdf:load-system "constraint-logic-backend-datalog")   ; sets *constraint-logic-backend*
@@ -27,6 +27,30 @@ Rules with linear constraints (constraint Datalog) for [cl-stack](https://github
 - `constraint-logic-protocol`: rules, constrained facts and their canonical form, the store, the static termination check, programs, proofs and reasons, conditions, the backend protocol.
 - `constraint-logic-protocol/conformance`: the Rove suite every backend runs on itself, `(constraint-logic-protocol/conformance:run-conformance backend)`. Its oracles are `logic-backend-datalog` and `optimize-backend-simplex`.
 - `constraint-logic-protocol/tests`: the protocol's own tests, on a stand-in backend.
+
+## Updates and deltas
+
+`update` removes and adds base facts in one write, evaluated once, and returns what changed in the model:
+
+```lisp
+(update *p* :retract '((slot-width left 320))
+            :assert '((slot-width left 450)))
+;; => a delta, and T (the program is complete)
+(delta-form (program-delta *p*))       ; the same delta as a plain list
+;; => (:added ((:constrained (fits main left ?w) (>= ?w 400) (<= ?w 450))
+;;             (:constrained (fits nav left ?w) (>= ?w 200) (<= ?w 450))
+;;             (slot-width left 450))
+;;     :removed ((:constrained (fits nav left ?w) (>= ?w 200) (<= ?w 320))
+;;               (slot-width left 320)))
+```
+
+- `:assert` and `:retract` are lists of fact forms as `:facts` takes them. A fact in both is a base fact afterwards. A write that changes no base fact evaluates nothing and has an empty delta.
+- Every element is checked as `assert-fact` checks its fact, with the element as the form of the condition. A list that is no proper list is a `constraint-logic-syntax-error`, `:malformed`, with the list as the form. A fact to retract that cannot hold is no error. The conditions and restarts are those of `assert-fact`.
+- A circular list is refused as `:malformed` too (new in 0.2.0: the check of 0.1.1 did not return on one).
+- A write is atomic: when it is refused, signals an error or is left by a non-local exit, the program and its delta are as before.
+- `program-delta` is the delta of the last write that returned, also after `assert-fact` and `retract-fact`; after `make-program` it has the whole model as added.
+- A delta is immutable data: `delta-added` and `delta-removed` are sorted lists of constrained facts, `delta-empty-p` tests for none, `(apply-delta facts-before delta)` gives the facts after. A fact that widens is one removed and one added. `constrained-fact-form` and `delta-form` give plain lists that `:facts` and `update` read back.
+- For backends: one that lists `:incremental` in `backend-capabilities` has a method on `backend-update`, which is given the model before and the base facts added and removed. It is called when the program is complete; otherwise the program is evaluated from nothing by `backend-evaluate`. It must not change the model it was given. Its fourth value is the delta, or NIL: then the protocol takes the difference of the two models.
 
 ## 0.1.1
 
