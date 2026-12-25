@@ -731,37 +731,6 @@ of two variables, and above them a ground join and a negation.")
                                                       :facts (remove '(off 1) initial :test #'equal)))))
             (ok (equal (model-summary model) summary))))))))
 
-(defparameter *kinds-of-writes*
-  `((:assert ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1)) (,(band 'iv 7 9) (mark b 8)) () 300)
-    (:retract ,*interval-rules* (,(band 'iv 2 5) ,(band 'iv 7 9) (mark a 3) (off 1)) () (,(band 'iv 7 9)) 300)
-    (:batch ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1))
-            (,(band 'iv 1 3) (mark c 8)) (,(band 'iv 2 5) (off 1)) 300)
-    (:stopped-at-its-budget (,*chain-rule*) ((n a 0) (lim a 5)) ((n b 0) (lim b 8)) () 3)
-    (:below-negation ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (mark b 11))
-                     (,(band 'iv 10 12)) (,(band 'iv 2 5)) 300)
-    (:covered-facts-come-back ,*interval-rules* (,(band 'iv 0 10) ,(band 'iv 2 5) (iv 7) (mark a 3))
-                              () (,(band 'iv 0 10)) 300)
-    (:a-fact-that-widens ,*widen-rules* ((r 3) (probe 2) (probe 5)) ((r 1)) () 300))
-  "One write of each kind: (kind rules facts asserts retracts budget).")
-
-(deftest-parametrize the-state-before-a-write-answers-as-before
-    ((kind rules initial asserts retracts budget) :rows *kinds-of-writes*)
-  (let ((kind (string-downcase kind))
-        (checked (program-rules (program :rules rules :facts initial :budget 300)))
-        (base (mapcar #'base-fact initial))
-        (asserted (mapcar #'base-fact asserts))
-        (retracted (mapcar #'base-fact retracts)))
-    ;; at the backend: the model handed to BACKEND-UPDATE answers as before, whether the update ran to its
-    ;; end, stopped at its budget or was left at the n-th signal
-    (ok (null (backend-write-defects checked base asserted retracted :budget budget)) kind)
-    (dolist (n '(0 1 2 4 8))
-      (ok (null (backend-write-defects checked base asserted retracted :budget budget :leave-after n)) kind))
-    ;; through the protocol: a write that is left leaves a program that answers as before
-    (multiple-value-bind (defects left)
-        (left-write-defects rules initial asserts retracts :leave-after '(0 1 2 4 8 16))
-      (ok (null defects) kind)
-      (ok left kind))))
-
 ;;; Generated sequences of writes
 
 (defun take (random list count)
@@ -908,3 +877,36 @@ nothing."
 (deftest-parametrize generated-writes-below-negation
     ((seed) :rows (seeds 1 40))
   (ok (null (generated-defects seed *taken-rules* *taken-pool* 5))))
+
+;;; The state before a write, for every kind of write (after the programs above, which it uses)
+
+(defparameter *kinds-of-writes*
+  `((:assert ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1)) (,(band 'iv 7 9) (mark b 8)) () 300)
+    (:retract ,*interval-rules* (,(band 'iv 2 5) ,(band 'iv 7 9) (mark a 3) (off 1)) () (,(band 'iv 7 9)) 300)
+    (:batch ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (off 1))
+            (,(band 'iv 1 3) (mark c 8)) (,(band 'iv 2 5) (off 1)) 300)
+    (:stopped-at-its-budget (,*chain-rule*) ((n a 0) (lim a 5)) ((n b 0) (lim b 8)) () 3)
+    (:below-negation ,*interval-rules* (,(band 'iv 2 5) (mark a 3) (mark b 11))
+                     (,(band 'iv 10 12)) (,(band 'iv 2 5)) 300)
+    (:covered-facts-come-back ,*interval-rules* (,(band 'iv 0 10) ,(band 'iv 2 5) (iv 7) (mark a 3))
+                              () (,(band 'iv 0 10)) 300)
+    (:a-fact-that-widens ,*widen-rules* ((r 3) (probe 2) (probe 5)) ((r 1)) () 300))
+  "One write of each kind: (kind rules facts asserts retracts budget).")
+
+(deftest-parametrize the-state-before-a-write-answers-as-before
+    ((kind rules initial asserts retracts budget) :rows *kinds-of-writes*)
+  (let ((kind (string-downcase kind))
+        (checked (program-rules (program :rules rules :facts initial :budget 300)))
+        (base (mapcar #'base-fact initial))
+        (asserted (mapcar #'base-fact asserts))
+        (retracted (mapcar #'base-fact retracts)))
+    ;; at the backend: the model handed to BACKEND-UPDATE answers as before, whether the update ran to its
+    ;; end, stopped at its budget or was left at the n-th signal
+    (ok (null (backend-write-defects checked base asserted retracted :budget budget)) kind)
+    (dolist (n '(0 1 2 4 8))
+      (ok (null (backend-write-defects checked base asserted retracted :budget budget :leave-after n)) kind))
+    ;; through the protocol: a write that is left leaves a program that answers as before
+    (multiple-value-bind (defects left)
+        (left-write-defects rules initial asserts retracts :leave-after '(0 1 2 4 8 16))
+      (ok (null defects) kind)
+      (ok left kind))))
