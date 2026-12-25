@@ -80,7 +80,8 @@ core of constraints that declare no kind without a budget, BUDGET and its own in
   (:documentation "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the
 linear EXPRESSION under CONSTRAINTS, kinds included, as the backend gave it. The variables of the problem solved
 are no logic variables, so that acceptance criteria can judge the solution: ?NAME is the symbol NAME of the same
-package."))
+package. The variable ?NIL and an uninterned variable cannot be used, because they have no such name, and ??NAME
+becomes ?NAME, which acceptance criteria cannot judge."))
 
 (defun store-options (store budget)
   "The keyword arguments of an optimize-protocol operation asked by STORE: its backend when it has one (else

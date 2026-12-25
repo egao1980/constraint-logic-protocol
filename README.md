@@ -71,7 +71,7 @@ A kind is a constraint, `(:integer x)` or `(:boolean x)`, written wherever const
 - `fact-covers-p`: an integer variable of the general fact must fall on an integer or on an integer variable of the specific one. A real variable that takes integers only for another reason (`2 <= x <= 2`) is not accepted.
 - `store-core` under a budget may keep a constraint that is not needed; kind declarations are never members. A core of constraints that declare no kind is asked without a budget, as in 0.2.0, also when the caller gives one.
 
-`fact-optimum` and `store-optimize` minimise or maximise a linear expression and return the optimize-protocol solution as the backend gave it: `:optimal`, or `:feasible` with `solution-bound` and `solution-gap` when the search was stopped with a point, or `:infeasible`, `:unbounded`, `:budget`. Its variables are named without the question mark (`x` for `?x`), so `optimize-protocol/acceptance` can judge whether a stopped search is good enough:
+`fact-optimum` and `store-optimize` minimise or maximise a linear expression and return the optimize-protocol solution as the backend gave it: `:optimal`, or `:feasible` with `solution-bound` and `solution-gap` when the search was stopped with a point, or `:infeasible`, `:unbounded`, `:budget`. Its variables are named without the question mark (`x` for `?x`), so `optimize-protocol/acceptance` can judge whether a stopped search is good enough. The variable `?nil` and an uninterned variable cannot be used in the two functions, because they have no such name, and `??x` becomes `?x`, which acceptance cannot judge.
 
 ```lisp
 (defvar *load* (make-constrained-fact '(load ?x ?y)

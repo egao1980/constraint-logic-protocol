@@ -269,7 +269,8 @@ list."
   "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the linear
 EXPRESSION over FACT's variables, as the backend gave it: :OPTIMAL, :FEASIBLE with a bound when the search was
 stopped with a point, :INFEASIBLE, :UNBOUNDED or :BUDGET. Its variables are named without the question mark, as
-of STORE-OPTIMIZE. FACT and EXPRESSION are checked as FACT-BOUNDS checks them."
+of STORE-OPTIMIZE, and the names that cannot be used there (?NIL, an uninterned variable, for judging ??NAME)
+cannot be used here. FACT and EXPRESSION are checked as FACT-BOUNDS checks them."
   (check-type sense (member :minimize :maximize))
   (multiple-value-bind (constraints refuted-p) (settle-constraints (checked-fact-constraints fact))
     (let ((expression (check-expression expression (constrained-fact-variables fact))))
