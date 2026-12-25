@@ -11,9 +11,10 @@
   (:documentation "A form that cannot be read. REASON is one of :MALFORMED, :NON-LINEAR, :UNSAFE, :NOT-GROUND,
 :INFEASIBLE-FACT.")
   (:report (lambda (condition stream)
-             (format stream "constraint-logic-protocol: syntax error (~(~S~)) in ~S"
-                     (constraint-logic-syntax-error-reason condition)
-                     (constraint-logic-syntax-error-form condition)))))
+             (let ((*print-circle* t))            ; the form may be a circular list
+               (format stream "constraint-logic-protocol: syntax error (~(~S~)) in ~S"
+                       (constraint-logic-syntax-error-reason condition)
+                       (constraint-logic-syntax-error-form condition))))))
 
 (define-condition constraint-logic-unsupported (constraint-logic-error)
   ((feature :initarg :feature :reader constraint-logic-unsupported-feature)
@@ -21,9 +22,10 @@
   (:documentation "Something 0.1.0 refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES,
 :RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN.")
   (:report (lambda (condition stream)
-             (format stream "constraint-logic-protocol: not supported (~(~S~)): ~S"
-                     (constraint-logic-unsupported-feature condition)
-                     (constraint-logic-unsupported-form condition)))))
+             (let ((*print-circle* t))
+               (format stream "constraint-logic-protocol: not supported (~(~S~)): ~S"
+                       (constraint-logic-unsupported-feature condition)
+                       (constraint-logic-unsupported-form condition))))))
 
 (define-condition constraint-logic-unbounded-recursion (constraint-logic-error)
   ((relations :initarg :relations :reader constraint-logic-unbounded-recursion-relations))
@@ -50,10 +52,11 @@ the evaluation, see *CONSTRAINT-LOGIC-SIZE-LIMIT*). Restart STORE-VALUE."))
 nobody gave a new budget through STORE-VALUE on the CONSTRAINT-LOGIC-BUDGET-EXCEEDED (:STORE) signalled first.
 FORM is the fact form as given, BUDGET the budget of the store. The program is as it was.")
   (:report (lambda (condition stream)
-             (format stream "constraint-logic-protocol: the store could not decide within its budget ~S whether ~
-                             the base fact ~S can hold"
-                     (constraint-logic-undecided-budget condition)
-                     (constraint-logic-undecided-form condition)))))
+             (let ((*print-circle* t))
+               (format stream "constraint-logic-protocol: the store could not decide within its budget ~S whether ~
+                               the base fact ~S can hold"
+                       (constraint-logic-undecided-budget condition)
+                       (constraint-logic-undecided-form condition))))))
 
 (setf (documentation 'constraint-logic-syntax-error-form 'function)
       "The form a CONSTRAINT-LOGIC-SYNTAX-ERROR is about: for :MALFORMED the form that was given, for :UNSAFE the

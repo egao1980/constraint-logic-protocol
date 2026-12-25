@@ -6,7 +6,7 @@
   (:documentation "Protocol class of constraint-logic backends."))
 
 (defgeneric backend-capabilities (backend)
-  (:documentation "A list of keywords."))
+  (:documentation "A list of keywords. A backend that lists :INCREMENTAL has a method on BACKEND-UPDATE."))
 
 (defgeneric backend-evaluate (backend rules base-facts store &key budget budgeted)
   (:documentation "Evaluate the checked RULES over the canonical BASE-FACTS from nothing, asking STORE. BUDGET is
