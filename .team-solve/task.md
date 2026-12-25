@@ -1,26 +1,29 @@
 ---
 system: constraint-logic-protocol
 test-system: constraint-logic-protocol/tests
-brief: ../lane-cl-stack-clp-cl1-4b7d/docs/capabilities/constraint-logic.md
+brief: ../lane-cl-stack-clp-cl3-7d2e/docs/capabilities/constraint-logic.md
 ---
 
-# constraint-logic-protocol 0.2.0: one write and its delta
+# constraint-logic-protocol 0.3.0: integer and Boolean variables
 
-Implement the protocol side of slice CL1 as the brief's section **"CL1 contract: constraint-logic-protocol 0.2.0, constraint-logic-backend-datalog 0.2.0"** says. Everything in that section is a locked decision; where it is silent, `tests/update.lisp` and `tests/conformance/update.lisp` decide. The CL0 contract in the same brief stays in force. The sibling slice is `constraint-logic-backend-datalog` 0.2.0 (its own repository and task), which needs this one published first.
+Implement the protocol side of slice CL3 as the brief's section **"CL3 contract: constraint-logic-protocol 0.3.0, constraint-logic-backend-datalog 0.3.0"** says. Everything in that section is a locked decision; where it is silent, `tests/kinds.lisp`, `tests/kinds-store.lisp` and `tests/conformance/kinds.lisp` decide. The CL0 and CL1 contracts in the same brief stay in force. The sibling slice is `constraint-logic-backend-datalog` 0.3.0 (its own repository and task), which needs this one published first.
 
 ## The slice
 
 In `src/`, in the package `constraint-logic-protocol`, using only what `logic-protocol` and `optimize-protocol` export:
 
-- **`update`**: retract, then assert, one evaluation; the checks of `assert-fact` on every element; a write that changes no base fact evaluates nothing.
-- **Deltas**: `make-delta`, `delta-empty-p`, `apply-delta`, `delta-form`, `constrained-fact-form`, `program-delta` (also after `make-program`, `assert-fact` and `retract-fact`).
-- **The backend side**: `backend-update` is called when the backend lists `:incremental` and the program is complete, `backend-evaluate` otherwise; the delta a backend returns is used, and without one the protocol takes the difference of the two models.
+- **Kinds as constraints**: `(:integer x)` and `(:boolean x)` wherever constraints are read; the checks and their conditions; kinds over constants decided on reading.
+- **The canonical form** of a fact with integer variables: integers by declaration and by equality, exact elimination or the refusal `:integer-elimination`, emptiness over the integer points, the two attained bounds of every integer variable always written, the written order.
+- **The store**: `linear-store` answers every store function over the integer points, exact or undecided; `store-project` with the same elimination law; `store-core` under the store's budget.
+- **Covering** with the kind check, and `holds-p`.
+- **The zero-one backend**: `make-store :zero-one-backend`, `store-zero-one-backend`, and the routing rule.
+- **`store-optimize` and `fact-optimum`**: the backend's solution, untouched.
 
-In place: the exports, the structure `delta` with its two readers, the generic function `backend-update`, and `src/update.lisp`, in which every new function is a stub that signals `constraint-logic-protocol: not implemented: <name>`. `assert-fact` and `retract-fact` are as in 0.1.1 and do not set a delta yet. The file layout of `src/` is a suggestion.
+In place: the exports `store-zero-one-backend`, `store-optimize`, `fact-optimum`; `make-store` takes `:zero-one-backend` and signals `not implemented` when one is given; `src/kinds.lisp`, in which every new function is a stub that signals `constraint-logic-protocol: not implemented: <name>`. Kind declarations are still refused as malformed constraints by 0.2.0's reader, which is why many new cases fail on a `constraint-logic-syntax-error` today. The test systems depend on `optimize-protocol/sat`, `sat-protocol` and `sat-backend-cdcl`; the main system does not and must not. The file layout of `src/` is a suggestion.
 
 **Only the public API of other systems.** No `pkg::name`, no `find-symbol`. Something missing from `logic-protocol` or `optimize-protocol` is reported, not worked around.
 
-The version bump to 0.2.0 (three systems), the README and the docstrings are yours. Every exported function needs a docstring: a sealed case checks it.
+The version bump to 0.3.0 (three systems), the README and the docstrings are yours. Every exported function needs a docstring: a sealed case checks it.
 
 ## Not edited
 
@@ -28,40 +31,47 @@ The version bump to 0.2.0 (three systems), the README and the docstrings are you
 
 ## The tests
 
-`constraint-logic-protocol/tests` (Rove): 352 cases, 287 from CL0 and 65 new. `asdf:test-system "constraint-logic-protocol"` runs it. Today 286 pass and 66 fail: the 65 new ones on a stub or on their own assertion, and `the-systems-are-0-2-0` until the version is bumped.
+`constraint-logic-protocol/tests` (Rove): 417 cases, 352 from CL0 and CL1 and 65 new. `asdf:test-system "constraint-logic-protocol"` runs it. Today 351 pass and 66 fail: the 65 new ones on a stub, on 0.2.0's refusal of a kind declaration or on their own assertion, and `the-systems-are-0-3-0` until the version is bumped.
 
 | File | Cases | What |
 |---|---|---|
-| `tests/stand-in.lisp` | 0 | added: `scripted-stand-in`, a stand-in backend with scripted models that can list `:incremental` and records every `backend-update` call |
-| `tests/update.lisp` | 65 | deltas as data and their forms; `update`: order, forms of facts, canonical base facts, duplicates, the budget, every refusal with its reason and form (15 rows), the whole-program checks, `:termination :static`, an undecided base fact; writes that change nothing (8 rows); `program-delta` after each kind of write; the delta law on the stand-in; which backend function is called and with what; errors and non-local exits leave the program as it was |
-| `tests/conformance/update.lisp` | 249 | run by a backend: every write compared with a program made from nothing; 29 fixed cases and 220 generated sequences of 6 writes; around every kind of write, what the state before answers (at the backend for one that lists `:incremental`, and through the protocol for a write that is left) |
+| `tests/kinds.lisp` | 37 | reading kinds and every refusal; kinds over constants; the static checks; the canonical form (attained bounds, one value, no integer point, Booleans, integers by equality, real and integer variables together, exact elimination, the four refusals, two forms for one set, idempotence); what it asks (the 0.2.0 counts without kinds, at most 1 + 2k searches); budgets and stopped searches; covering and its one incomplete case; programs on the stand-in: base facts, `query`, `holds-p`, an undecided store, the delta. Also `scripted-optimize-backend`, an optimize-protocol backend whose integer searches answer what the test says |
+| `tests/kinds-store.lisp` | 28 | each store function over the integer points, decided and undecided; a stopped search as a witness; cores and a core under a budget; projection against the oracle; `store-optimize` and `fact-optimum` (`:optimal`, `:feasible` with bound and gap, the backend's object returned); the zero-one rule with counts; the same answers with and without a zero-one backend |
+| `tests/conformance/kinds.lisp` | 62 | run by a backend: programs with kinds against a brute-force oracle on a half-integer grid, on both stores; a schedule with integer slots and a Boolean choice; why-not with kinds; the cost of a join; routing; generated programs; the CL1 oracle on writes |
 
-The conformance suite is loaded by this system's tests and run by the backend's. It has 371 cases now (122 + 249), about 6 to 9 s on `constraint-logic-backend-datalog` 0.1.0, which does not list `:incremental`: with a correct protocol all 371 pass on it. The two slices are done when both suites pass.
+The conformance suite is loaded by this system's tests and run by the backend's. It has 433 cases now (371 + 62), about 15 s on `constraint-logic-backend-datalog` 0.2.0. With a correct protocol 431 pass on that backend; the two why-not cases are the backend's slice. The two slices are done when both suites pass.
 
-- **Done** is `cl-repo test` passing in a fresh image: the 352 cases.
+- **Done** is `cl-repo test` passing in a fresh image: the 417 cases.
 
 ## Decided by the owner
 
-2026-12-25, "Approve all five" (cl-stack#1197). The one that is this repository's: the sealed CL0 case `the-systems-are-0-1-1` in `tests/review2.lisp` is now `the-systems-are-0-2-0` and expects "0.2.0" of the three systems. The bump is yours.
+The sealed CL1 case `the-systems-are-0-2-0` in `tests/review2.lisp` is now `the-systems-are-0-3-0` and expects "0.3.0" of the three systems. The bump is yours.
 
 ## Points the tests fix where the contract leaves room
 
-- **Order of base facts**: the old ones without those retracted, then those asserted that were not there, in the order given. A fact in both lists stays where it was.
-- **"Changes no base fact"** is judged on the sets under `constrained-fact=`: such a write calls no backend function, leaves steps and completeness, and sets an empty delta.
-- **`asserted` and `retracted`** handed to `backend-update` are the facts actually added and removed, canonical; `base-facts` are all of them after the write; `budgeted` is of the new program.
-- **The checks come first**: a refused write reaches no backend function.
-- **The delta a backend returns is the program's** (`eq`). A backend that returns NIL as the fourth value gets the difference; so does every `backend-evaluate`.
-- **The facts before a write** are read before the backend is called.
-- **`make-delta`** sorts copies and does not change its arguments; `apply-delta` adds no fact twice.
-- **Conditions**: `update` reports the element as the form; a list that is no proper list is `:malformed` with the list. `assert-fact` and `retract-fact` keep their 0.1.1 forms.
-- **Not pinned**: which of several wrong elements of one update is reported.
+- **Carriers of conditions**: a malformed kind carries the rule in `parse-rule` and the constraint list elsewhere; a non-finite number is `:non-linear` with the declaration; `:integer-elimination` carries the constraints as given, from `canonical-fact` and from `store-project`.
+- **Emptiness comes before elimination**: a set with no integer point is `:infeasible` also when its elimination would be refused.
+- **Kinds over constants ask no store**; what is left with no integer variable takes the CL0 path with the CL0 number of store calls.
+- **Bounds are searched over the constraints as given**, not over the projected ones, so every declaration and every 0-1 bound is in the question (this is what makes a question 0-1).
+- **The written order**: declarations, then for each variable its lower and upper bound, then the other rows. The rows of several variables are those CL0's projection writes over the relaxation with the bounds.
+- **`store-entails-p`**: the relaxation first, with no search when it entails; then one maximising search for the violation; evidence NIL when the search proved it.
+- **`store-bounds`** is `:budget` when either side is not proven; the canonical form then is `:budget` too.
+- **`store-core`**: declarations are never members; positions are those of the list given; a declaration over a constant that does not hold gives `NIL, T`; it never asks the zero-one backend.
+- **`store-project`**: `(:integer v)` for each variable kept first, in the order of `variables`; what cannot hold is `((<= 0 -1)) :infeasible` as in CL0.
+- **Routing**: only a `solve` of a problem that requires `:integer` goes to the zero-one backend, and the tests count `backend-solve` calls by `problem-requirements`. The relaxation questions (`entails-p`, `implied-bounds`, `project`, a `solve` without kinds) stay on the exact backend.
+- **The budget** of a call, or the store's, is the `:budget` of each search.
+- **`store-optimize`** returns the object `optimize-protocol:solve` returned (`eq`).
+- **Not pinned**: the point of a sample or of an optimum when several are best; which rows a core keeps under a budget beyond those the test names; the exact number of searches below the bound.
 
 ## A choice that passes (not required)
 
-The tests were written against a throwaway prototype, never committed (SBCL 2.6.11, Windows x86-64): one internal function for every write that computes the new base facts, returns early with an empty delta when nothing changed, runs the checks of the whole program, reads the facts before, calls `backend-update` or `backend-evaluate`, and commits the new state and the delta together after the backend returned; `assert-fact`, `retract-fact` and `update` all go through it; the delta is kept beside the program's state.
+The tests were written against a throwaway prototype, never committed (SBCL 2.6.11, Windows x86-64). One analysis of a constraint list gives its rows, its integer variables (declared, then by equality to a fixpoint), its Booleans and whether a declaration over a constant failed. An integer question builds an optimize-protocol problem whose variables carry `:kind :integer` (or `:boolean` for all of them when it goes to the zero-one backend) and calls `solve`; satisfiability, the two bounds, the violation search of entailment and `store-optimize` are that one function with different objectives. Elimination normalises rows over integers (coprime coefficients, rounded right-hand side) before each test of the unit rule. The canonical form asks emptiness, projects, asks two bounds per pattern variable, and then runs CL0's loop for fixed and equal variables on the rows with the bounds.
 
 ## What is hard
 
-Atomicity with an incremental backend: the state and the delta are replaced only after the backend returned, and the model before must still be the program's when the write is left by a signal. The budget tests of the conformance suite accept both ways a backend may charge a write.
+- **Normalising a row** flips nothing: divide by the positive gcd. A negative divisor turned `>=` rows around in the prototype and the oracle caught it.
+- **An unbounded ray**: when the violation search of entailment is `:unbounded`, an integer point that violates still has to be given as evidence.
+- **`infeasible-core` takes no budget** and may not return on an integer problem ([optimize-protocol#24](https://github.com/egao1980/optimize-protocol/issues/24)). The prototype handed it a small delegating backend, written with optimize-protocol's public backend protocol, that passes the store's budget to every `backend-solve`. If that issue is fixed first, use its `:budget`.
+- **Proof replay**: the sealed conformance helper ties a premise's variables to the rule's with equalities over undeclared variables. Integers by equality and elimination by a defining equality (brief, items 8 and 9) are what lets those steps through.
 
-The conformance suite was also run on a throwaway incremental datalog backend in the lane's image (never committed): all 371 pass on it with the prototype of this protocol, and 13 wrong variants of it are each caught.
+Five wrong variants of the prototype were run against the suites; each is caught: relaxation bounds in the canonical form (11 protocol cases, 10 conformance cases), emptiness by the relaxation (10 protocol cases), covering without the kind check (5 and 20), elimination without the unit rule's test (4 and 1), no routing to the zero-one backend (6 and 1).

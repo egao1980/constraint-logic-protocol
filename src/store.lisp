@@ -25,9 +25,12 @@ question that runs out is undecided, never guessed. A caller with larger problem
    (budget :initarg :budget :reader store-budget))
   (:documentation "The store of 0.1.0: real variables, on an exact optimize-protocol backend."))
 
-(defun make-store (&key backend budget)
-  "A LINEAR-STORE on BACKEND (NIL: the default optimize backend when asked) with BUDGET (NIL: *STORE-BUDGET*)."
+(defun make-store (&key backend budget zero-one-backend)
+  "A LINEAR-STORE on BACKEND (NIL: the default optimize backend when asked) with BUDGET (NIL: *STORE-BUDGET*).
+ZERO-ONE-BACKEND (CL3, not implemented yet): a second optimize-protocol backend for 0-1 questions."
   (check-type budget (or null (integer 0)))
+  (when zero-one-backend
+    (error "constraint-logic-protocol: not implemented: ~a" "make-store :zero-one-backend"))
   (make-instance 'linear-store :backend backend :budget (or budget *store-budget*)))
 
 (defun default-store ()
