@@ -73,7 +73,8 @@ integers. Values: lower, upper (NIL for a side that is not bounded), and :BOUNDS
 (defgeneric store-core (store constraints &key budget)
   (:documentation "The 0-based positions of a subset of CONSTRAINTS that cannot hold, in order, and T; or NIL, NIL
 when CONSTRAINTS were not proven empty. No position is that of a kind declaration. The subset is irreducible when
-every search ended within the budget; else it may keep a constraint that is not needed."))
+every search ended within the budget; else it may keep a constraint that is not needed. A LINEAR-STORE asks for a
+core of constraints that declare no kind without a budget, BUDGET and its own included, as in 0.2.0."))
 
 (defgeneric store-optimize (store constraints sense expression &key budget)
   (:documentation "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the

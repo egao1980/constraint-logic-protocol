@@ -68,10 +68,11 @@ for :INFEASIBLE-FACT the fact form."
 :INFEASIBLE-FACT."
       (documentation 'constraint-logic-unsupported-feature 'function)
       "What a CONSTRAINT-LOGIC-UNSUPPORTED refuses: :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES, :RULE-KIND,
-:CONSTRAINT-NEGATION or :CONSTRAINT-BUILTIN."
+:CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN or :INTEGER-ELIMINATION."
       (documentation 'constraint-logic-unsupported-form 'function)
       "The form a CONSTRAINT-LOGIC-UNSUPPORTED is about: the constraint for :STRICT-INEQUALITY, the rule form for
-:RULE-KIND, the literal, as it was given, for the other features."
+:RULE-KIND, the list of constraints for :INTEGER-ELIMINATION, the literal, as it was given, for the other
+features."
       (documentation 'constraint-logic-unbounded-recursion-relations 'function)
       "The budgeted relations of a CONSTRAINT-LOGIC-UNBOUNDED-RECURSION: those of the recursive components that
 have an open position."
