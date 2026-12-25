@@ -298,6 +298,12 @@
         (op:solution-bound solution)
         (op:solution-gap solution)))
 
+(defun logic-point (values)
+  "VALUES of a solution of STORE-OPTIMIZE, whose variables are named without the question mark, as a point of
+the constraints: x is ?x again."
+  (loop for (name . value) in values
+        collect (cons (intern (format nil "?~a" (symbol-name name)) (symbol-package name)) value)))
+
 (defparameter *knapsack*
   '((:integer ?x) (:integer ?y) (>= ?x 0) (>= ?y 0) (<= (+ (* 2 ?x) (* 2 ?y)) 5)))
 
@@ -306,7 +312,11 @@
     ;; proven: 2, where the relaxation reaches 5/2
     (let ((solution (store-optimize store *knapsack* :maximize '(+ ?x ?y))))
       (ok (equal (solution-facts solution) '(:optimal 2 2 0)))
-      (ok (holds-at-p *knapsack* (op:solution-values solution))))
+      (ok (holds-at-p *knapsack* (logic-point (op:solution-values solution))))
+      ;; the variables of the solution are no logic variables: ?x is x, of the same package, in the order of
+      ;; their first occurrence in the constraints and the expression
+      (ok (equal (mapcar #'car (op:solution-values solution)) '(x y)))
+      (ok (= 2 (+ (op:solution-value solution 'x) (op:solution-value solution 'y)))))
     (ok (equal (solution-facts (store-optimize store *knapsack* :minimize '(+ ?x (* 2 ?y) 1))) '(:optimal 1 1 0)))
     ;; without kinds it is the linear program
     (ok (equal (solution-facts (store-optimize store (relaxation *knapsack*) :maximize '(+ ?x ?y))) '(:optimal 5/2 5/2 0)))
@@ -319,15 +329,15 @@
 
 (deftest a-search-stopped-early-is-feasible-with-its-bound-and-gap
   ;; the search was stopped with the point (3 1) and the proof that nothing is above 5
-  (let* ((backend (scripted-optimize-backend (stopped-with '((?x . 3) (?y . 1)) 5)))
+  (let* ((backend (scripted-optimize-backend (stopped-with '((x . 3) (y . 1)) 5)))
          (store (make-store :backend backend :budget 40))
          (constraints '((:integer ?x) (:integer ?y) (>= ?x 0) (>= ?y 0) (<= (+ ?x ?y) 9/2)))
          (solution (store-optimize store constraints :maximize '(+ ?x ?y))))
     ;; the solution is the backend's, untouched: no tolerance, no rounding to :optimal
     (ok (eq solution (scripted-last-solution backend)))
     (ok (equal (solution-facts solution) '(:feasible 4 5 1)))
-    (ok (equal (op:solution-values solution) '((?x . 3) (?y . 1))))
-    (ok (equal (first (scripted-searches backend)) '((:maximize (+ ?x ?y)) 40)))
+    (ok (equal (op:solution-values solution) '((x . 3) (y . 1))))
+    (ok (equal (first (scripted-searches backend)) '((:maximize (+ x y)) 40)))
     ;; and FACT-BOUNDS, which is exact, does not take it for a bound
     (let ((store (make-store :backend (scripted-optimize-backend :pass (stopped-with '((?x . 3) (?y . 1)) 5)))))
       (ok (equal (multiple-value-list
@@ -342,11 +352,79 @@
     (ok (equal (solution-facts solution) '(:optimal 2 2 0)))
     (ok (= 1 (length (scripted-searches backend))))))
 
+;;; Acceptance: whether an answer is good enough is judged by criteria, never by a tolerance of the store
+
+(defun accepted-p (solution &rest keys)
+  "Does optimize-protocol/acceptance accept SOLUTION? KEYS are those of its JUDGE."
+  (optimize-protocol/acceptance:judgement-accepted-p (apply #'optimize-protocol/acceptance:judge solution keys)))
+
+(defparameter *nine-halves* '((:integer ?x) (:integer ?y) (>= ?x 0) (>= ?y 0) (<= (+ ?x ?y) 9/2))
+  "x + y is at most 4 over the integers.")
+
+(defun stopped-optimum (values &optional bound)
+  "STORE-OPTIMIZE of x + y over *NINE-HALVES* on a search that was stopped with VALUES and the proven BOUND."
+  (store-optimize (make-store :backend (scripted-optimize-backend (stopped-with values bound)))
+                  *nine-halves* :maximize '(+ ?x ?y)))
+
+(deftest acceptance-criteria-judge-a-search-stopped-early
+  ;; stopped at (3 1), worth 4, with the proof that nothing is above 5: the gap is 1
+  (let ((solution (stopped-optimum '((x . 3) (y . 1)) 5))
+        (bounded optimize-protocol/acceptance:*bounded-criteria*))
+    (ok (equal (solution-facts solution) '(:feasible 4 5 1)))
+    ;; the default criteria: there is an answer and nothing contradicts the problem
+    (ok (accepted-p solution))
+    ;; it was measured against a proven bound
+    (ok (accepted-p solution :criteria bounded))
+    ;; a purpose says how far from proven is good enough, as a fact
+    (ok (accepted-p solution :criteria bounded :facts '((:at-most :gap 0 2))))
+    (ok (accepted-p solution :criteria bounded :facts '((:at-most :gap 0 1))))
+    (ok (not (accepted-p solution :criteria bounded :facts '((:at-most :gap 0 1/2)))))
+    (ok (not (accepted-p solution :facts '((:at-most :gap 0 1/2)))))
+    ;; a purpose that wants the proof
+    (ok (not (accepted-p solution :criteria (optimize-protocol/acceptance:make-criteria :goal '(:status :optimal))))))
+  ;; stopped with a point and no bound: an answer, not one measured against a bound
+  (let ((solution (stopped-optimum '((x . 3) (y . 1)))))
+    (ok (eq :feasible (op:solution-status solution)))
+    (ok (accepted-p solution))
+    (ok (not (accepted-p solution :criteria optimize-protocol/acceptance:*bounded-criteria*))))
+  ;; the store hands on what the backend said: a point that is none of the problem is refused by the criteria
+  (ok (not (accepted-p (stopped-optimum '((x . 4) (y . 1)) 5)))))
+
+(deftest acceptance-criteria-accept-a-proven-optimum
+  (let ((solution (store-optimize (exact-store) *nine-halves* :maximize '(+ ?x ?y)))
+        (bounded optimize-protocol/acceptance:*bounded-criteria*))
+    (ok (equal (solution-facts solution) '(:optimal 4 4 0)))
+    (ok (accepted-p solution))
+    (ok (accepted-p solution :criteria bounded))
+    ;; the strict purposes that refuse the stopped search
+    (ok (accepted-p solution :criteria bounded :facts '((:at-most :gap 0 1/2))))
+    (ok (accepted-p solution :criteria bounded :facts '((:at-most :gap 0 0))))
+    (ok (accepted-p solution :criteria (optimize-protocol/acceptance:make-criteria :goal '(:status :optimal))))))
+
+(deftest the-optimum-over-a-fact-is-judged-the-same-way
+  (let* ((f (make-constrained-fact '(p ?x ?y) *nine-halves*))
+         (bounded optimize-protocol/acceptance:*bounded-criteria*)
+         (stopped (fact-optimum f :maximize '(+ ?x ?y)
+                                  :store (make-store :backend (scripted-optimize-backend
+                                                               (stopped-with '((x . 2) (y . 2)) 9/2)))))
+         (proven (fact-optimum f :maximize '(+ ?x ?y) :store (exact-store))))
+    (ok (equal (solution-facts stopped) '(:feasible 4 9/2 1/2)))
+    (ok (accepted-p stopped :criteria bounded :facts '((:at-most :gap 0 1/2))))
+    (ok (not (accepted-p stopped :criteria bounded :facts '((:at-most :gap 0 1/4)))))
+    (ok (accepted-p proven :criteria bounded :facts '((:at-most :gap 0 1/4))))
+    ;; a solution over a Boolean fact, from the zero-one backend
+    (let ((choice (fact-optimum (make-constrained-fact '(q ?a ?b) '((:boolean ?a) (:boolean ?b) (<= (+ ?a ?b) 1)))
+                                :maximize '(+ ?a (* 2 ?b))
+                                :store (make-store :backend (simplex) :zero-one-backend (bridge)))))
+      (ok (equal (solution-facts choice) '(:optimal 2 2 0)))
+      (ok (equal (op:solution-value choice 'b) 1))
+      (ok (accepted-p choice :criteria bounded :facts '((:at-most :gap 0 0)))))))
+
 (deftest fact-optimum-is-the-optimum-over-a-fact
   (let ((f (make-constrained-fact '(p ?x ?y) *knapsack*))
         (store (exact-store)))
     (ok (equal (solution-facts (fact-optimum f :maximize '(+ ?x (* 2 ?y)) :store store)) '(:optimal 4 4 0)))
-    (ok (equal (op:solution-values (fact-optimum f :maximize '(+ ?x (* 2 ?y)) :store store)) '((?x . 0) (?y . 2))))
+    (ok (equal (op:solution-values (fact-optimum f :maximize '(+ ?x (* 2 ?y)) :store store)) '((x . 0) (y . 2))))
     (ok (equal (solution-facts (fact-optimum f :minimize '?x :store store)) '(:optimal 0 0 0)))
     ;; a fact whose constraints are over what is not a number has no point
     (ok (eq :infeasible (op:solution-status (fact-optimum (fact '(p ?x) '(:integer ?x) '(>= ?x wide)) :maximize '?x
@@ -358,7 +436,7 @@
           (fact-optimum (fact '(p ?x ?y) '(:integer ?x ?y)) :maximize '?x :store store)))
     (ok (signals (fact-optimum f :most '?x :store store) 'type-error))
     ;; the budget and the store are handed on
-    (let* ((backend (scripted-optimize-backend (stopped-with '((?x . 1) (?y . 1)) 5/2)))
+    (let* ((backend (scripted-optimize-backend (stopped-with '((x . 1) (y . 1)) 5/2)))
            (solution (fact-optimum f :maximize '(+ ?x ?y) :store (make-store :backend backend) :budget 9)))
       (ok (eq solution (scripted-last-solution backend)))
       (ok (equal (solution-facts solution) '(:feasible 2 5/2 1/2)))
@@ -449,7 +527,7 @@
     (multiple-value-bind (store exact zero-one) (two-backends)
       (let ((solution (store-optimize store constraints :maximize profit)))
         (ok (equal (solution-facts solution) '(:optimal 27 27 0)))
-        (ok (holds-at-p constraints (op:solution-values solution)))
+        (ok (holds-at-p constraints (logic-point (op:solution-values solution))))
         (ok (zerop (counting-backend-integer-searches exact)))
         (ok (= 1 (counting-backend-integer-searches zero-one)))))
     (ok (equal (solution-facts (store-optimize (exact-store) constraints :maximize profit)) '(:optimal 27 27 0)))))

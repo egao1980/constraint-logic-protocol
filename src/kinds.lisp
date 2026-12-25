@@ -12,7 +12,9 @@
 
 (defgeneric store-optimize (store constraints sense expression &key budget)
   (:documentation "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the
-linear EXPRESSION under CONSTRAINTS, kinds included, as the backend gave it."))
+linear EXPRESSION under CONSTRAINTS, kinds included, as the backend gave it. The variables of the problem solved
+are no logic variables, so that acceptance criteria can judge the solution: ?NAME is the symbol NAME of the same
+package."))
 
 (defmethod store-optimize ((store linear-store) constraints sense expression &key budget)
   (declare (ignore constraints sense expression budget))

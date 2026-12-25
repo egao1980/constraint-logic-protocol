@@ -56,6 +56,7 @@
   :depends-on ("constraint-logic-protocol"
                "constraint-logic-protocol/conformance"
                (:version "optimize-backend-simplex" "0.4.0")
+               "optimize-protocol/acceptance"
                (:version "rove" "0.15.1"))
   :serial t
   :pathname "tests"
