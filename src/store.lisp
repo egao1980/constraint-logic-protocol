@@ -206,6 +206,9 @@ place that asks the zero-one backend of STORE."
 
 (defmethod store-core ((store linear-store) constraints &key budget)
   (let ((system (constraint-system constraints)))
+    ;; Only the declared kinds: an equality that makes a variable an integer is a row, and a core that needs the kind
+    ;; names that row.
+    (setf (system-integers system) (form-variables (remove-if-not #'kind-declaration-p constraints)))
     (if (system-refuted-p system)
         ;; a kind over a constant fails on its own, and a declaration is no member
         (values '() t)

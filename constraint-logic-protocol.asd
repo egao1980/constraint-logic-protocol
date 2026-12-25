@@ -75,6 +75,7 @@
                (:file "update")
                (:file "kinds")
                (:file "kinds-store")
+               (:file "review3")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)
