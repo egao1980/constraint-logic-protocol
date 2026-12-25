@@ -45,7 +45,7 @@ The conformance suite is loaded by this system's tests and run by the backend's.
 
 - **Done** is `cl-repo test` passing in a fresh image: the 420 cases.
 
-## Decided by the owner
+## Approved by the session coordinator (a pure version pin)
 
 The sealed CL1 case `the-systems-are-0-2-0` in `tests/review2.lisp` is now `the-systems-are-0-3-0` and expects "0.3.0" of the three systems. The bump is yours.
 
