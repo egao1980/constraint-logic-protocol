@@ -4,7 +4,7 @@
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "logic-protocol" "0.9.0")
-               (:version "optimize-protocol" "0.7.1"))
+               (:version "optimize-protocol" "0.8.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")
