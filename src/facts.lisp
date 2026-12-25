@@ -220,3 +220,19 @@ a fact with variables are checked as those of a rule."
                      (if (eq status :sample)
                          (values (instance point) :sample)
                          (values nil status))))))))))
+
+(defun fact-size (fact)
+  "The size of the numbers of FACT: the largest INTEGER-LENGTH over the numerators and the denominators of the
+numbers in its pattern and in its constraints, coefficients included; 0 for a fact with no number. It is what
+*CONSTRAINT-LOGIC-SIZE-LIMIT* limits."
+  (let ((size 0))
+    (labels ((walk (form)
+               (cond ((consp form) (walk (car form)) (walk (cdr form)))
+                     ((realp form)
+                      (let ((number (rational form)))
+                        (setf size (max size
+                                        (integer-length (numerator number))
+                                        (integer-length (denominator number)))))))))
+      (walk (constrained-fact-pattern fact))
+      (walk (constrained-fact-constraints fact)))
+    size))

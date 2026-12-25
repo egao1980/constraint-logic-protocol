@@ -39,8 +39,9 @@
 (define-condition constraint-logic-budget-exceeded (condition)
   ((reason :initarg :reason :reader constraint-logic-budget-exceeded-reason)
    (budget :initarg :budget :reader constraint-logic-budget-exceeded-budget))
-  (:documentation "Not an error. REASON is :STEPS (the step budget of an evaluation) or :STORE (the store could
-not decide a question within its budget). Restart STORE-VALUE."))
+  (:documentation "Not an error. REASON is :STEPS (the step budget of an evaluation), :STORE (the store could
+not decide a question within its budget) or :SIZE (a derived fact has a number larger than the size limit of
+the evaluation, see *CONSTRAINT-LOGIC-SIZE-LIMIT*). Restart STORE-VALUE."))
 
 (define-condition constraint-logic-undecided (constraint-logic-error)
   ((form :initarg :form :reader constraint-logic-undecided-form)
@@ -66,15 +67,15 @@ for :INFEASIBLE-FACT the fact form."
 :CONSTRAINT-NEGATION or :CONSTRAINT-BUILTIN."
       (documentation 'constraint-logic-unsupported-form 'function)
       "The form a CONSTRAINT-LOGIC-UNSUPPORTED is about: the constraint for :STRICT-INEQUALITY, the rule form for
-:RULE-KIND, the literal for the other features."
+:RULE-KIND, the literal, as it was given, for the other features."
       (documentation 'constraint-logic-unbounded-recursion-relations 'function)
       "The budgeted relations of a CONSTRAINT-LOGIC-UNBOUNDED-RECURSION: those of the recursive components that
 have an open position."
       (documentation 'constraint-logic-budget-exceeded-reason 'function)
-      "The reason of a CONSTRAINT-LOGIC-BUDGET-EXCEEDED: :STEPS or :STORE."
+      "The reason of a CONSTRAINT-LOGIC-BUDGET-EXCEEDED: :STEPS, :STORE or :SIZE."
       (documentation 'constraint-logic-budget-exceeded-budget 'function)
       "The budget a CONSTRAINT-LOGIC-BUDGET-EXCEEDED ran out of: the step budget of the write for :STEPS, the
-budget of the store for :STORE."
+budget of the store for :STORE, the size limit in force (bits, see *CONSTRAINT-LOGIC-SIZE-LIMIT*) for :SIZE."
       (documentation 'constraint-logic-undecided-form 'function)
       "The fact form, as given, of a CONSTRAINT-LOGIC-UNDECIDED."
       (documentation 'constraint-logic-undecided-budget 'function)
@@ -93,8 +94,11 @@ budget of the store for :STORE."
   (list (read *query-io*)))
 
 (defun signal-budget-exceeded (reason budget)
-  "For backends. Signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with REASON (:STEPS or :STORE) and BUDGET inside a
-STORE-VALUE restart. The allowance a handler gave, or NIL when nobody handled it."
+  "For backends. Signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with REASON and BUDGET inside a STORE-VALUE restart.
+The allowance a handler gave, or NIL when nobody handled it. REASON :STEPS, BUDGET the step budget: the
+allowance is the number of further steps. REASON :STORE, BUDGET the budget of the store: the allowance is the
+budget to ask the question again with (see CALL-DECIDING). REASON :SIZE, BUDGET the size limit in force, in
+bits: the allowance is the new limit for the rest of the evaluation."
   (restart-case (signal 'constraint-logic-budget-exceeded :reason reason :budget budget)
     (store-value (allowance)
       :report "Go on with a further allowance."

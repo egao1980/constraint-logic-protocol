@@ -5,10 +5,11 @@
   (:export
    ;; rules
    #:rule #:parse-rule #:rule-form #:rule-head #:rule-body #:rule-constraints #:rule-variables
+   #:rule-logic-rule #:negated-literal-p
    ;; constrained facts
    #:constrained-fact #:make-constrained-fact #:constrained-fact-pattern #:constrained-fact-constraints
    #:constrained-fact-variables #:constrained-fact-ground-p #:constrained-fact= #:constrained-fact<
-   #:canonical-fact #:fact-covers-p #:fact-bounds #:fact-sample
+   #:canonical-fact #:fact-covers-p #:fact-bounds #:fact-sample #:fact-size
    ;; the store
    #:store #:linear-store #:make-store #:store-backend #:store-budget
    #:*constraint-store* #:default-store #:*store-budget*
@@ -17,7 +18,7 @@
    ;; open positions and the termination check
    #:open-positions #:check-termination
    ;; programs
-   #:*constraint-logic-backend* #:default-backend #:*constraint-logic-budget*
+   #:*constraint-logic-backend* #:default-backend #:*constraint-logic-budget* #:*constraint-logic-size-limit*
    #:program #:make-program #:program-rules #:program-base-facts #:program-backend #:program-store
    #:program-facts #:program-complete-p #:program-steps #:program-termination
    #:assert-fact #:retract-fact #:query #:holds-p #:explain #:why-not
@@ -38,4 +39,4 @@
    #:use-backend
    ;; the backend side
    #:constraint-logic-backend #:backend-capabilities #:backend-evaluate #:backend-facts
-   #:backend-explain #:backend-why-not #:signal-budget-exceeded))
+   #:backend-explain #:backend-why-not #:signal-budget-exceeded #:call-deciding))

@@ -8,6 +8,15 @@
 (defvar *constraint-logic-budget* 10000
   "The step budget of a write given none: a finite integer. The number is the implementation's.")
 
+(defvar *constraint-logic-size-limit* 1024
+  "The size limit of an evaluation: the largest INTEGER-LENGTH a numerator or a denominator of a number in a
+derived fact may have (see FACT-SIZE), or NIL for no limit. A step budget bounds the number of facts, not the
+size of their numbers, which recursion can square at every step; this bounds the work of one step. It applies
+to the facts a backend derives, not to base facts, queries or answers. A backend that derives a larger fact
+signals CONSTRAINT-LOGIC-BUDGET-EXCEEDED with the reason :SIZE and the limit in force before it keeps the
+fact: (STORE-VALUE n) makes N bits the limit for the rest of that evaluation; not handled, the evaluation
+stops as it does for an exceeded step budget. The number is the implementation's.")
+
 (defstruct (program-state (:constructor make-program-state
                                         (rules base-facts model complete-p steps termination budgeted))
                           (:copier nil)
@@ -60,11 +69,14 @@ USE-BACKEND."
           :interactive read-backend
           backend))))
 
-(defun ask-store (store question)
-  "Ask QUESTION, a function of a budget (NIL: the store's own) that returns an answer and whether it was
-decided. While it is undecided, signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with the reason :STORE and the store's
-budget; STORE-VALUE asks again with the allowance given. Values: the answer and T, or NIL and NIL when nobody
-handled the condition."
+(defun call-deciding (store question)
+  "For backends, and how the protocol itself asks. Ask QUESTION, a function of one argument, the budget to ask
+STORE with (NIL: the store's own), that returns an answer and whether it was decided, as the store's and the
+facts' functions do. While the answer is undecided, signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with the reason
+:STORE and the budget of STORE; with an allowance N from STORE-VALUE, a non-negative integer, the same question
+is asked again with the budget N. Values: the answer and T; or NIL and NIL, the undecided answer, when nobody
+handled the condition. Nothing is guessed."
+  (check-type question (or function symbol))
   (let ((budget nil))
     (loop
       (multiple-value-bind (answer decided-p) (funcall question budget)
@@ -72,21 +84,22 @@ handled the condition."
           (return (values answer t))))
       (setf budget (signal-budget-exceeded :store (store-budget store)))
       (unless budget
-        (return (values nil nil))))))
+        (return (values nil nil)))
+      (check-type budget (integer 0)))))
 
 (defun ask-canonical-fact (store pattern constraints)
-  "The canonical fact of PATTERN under the checked CONSTRAINTS through ASK-STORE. Values: the fact, or NIL when
-the constraints cannot hold; and whether it was decided."
-  (ask-store store
-             (lambda (budget)
-               (multiple-value-bind (fact status) (canonical-checked-fact pattern constraints store budget)
-                 (values fact (not (eq status :budget)))))))
+  "The canonical fact of PATTERN under the checked CONSTRAINTS through CALL-DECIDING. Values: the fact, or NIL
+when the constraints cannot hold; and whether it was decided."
+  (call-deciding store
+                 (lambda (budget)
+                   (multiple-value-bind (fact status) (canonical-checked-fact pattern constraints store budget)
+                     (values fact (not (eq status :budget)))))))
 
 (defun ask-covers-p (store general specific)
-  "FACT-COVERS-P through ASK-STORE. Values: the answer, and whether it was decided."
-  (ask-store store
-             (lambda (budget)
-               (fact-covers-p general specific :store store :budget budget))))
+  "FACT-COVERS-P through CALL-DECIDING. Values: the answer, and whether it was decided."
+  (call-deciding store
+                 (lambda (budget)
+                   (fact-covers-p general specific :store store :budget budget))))
 
 (defun read-fact (form store &key where (refuse-infeasible t))
   "The canonical base fact of FORM: an atom, (:constrained ATOM constraint...) or a constrained fact, under the
@@ -121,19 +134,20 @@ is NIL."
 (defun check-program (rules base-facts request)
   "Check the program of the checked RULES and the canonical BASE-FACTS as a whole. Values: its termination,
 :STATIC or :BUDGET, and the budgeted relations. Signals CONSTRAINT-LOGIC-UNSUPPORTED (:CONSTRAINT-NEGATION,
-:CONSTRAINT-BUILTIN) for a negated atom or a built-in with a variable that can be a constraint variable; lets
-LOGIC-PROTOCOL:LOGIC-UNSTRATIFIABLE through; and, when REQUEST is :STATIC and the program needs a step budget,
-signals CONSTRAINT-LOGIC-UNBOUNDED-RECURSION with the restart CONTINUE."
+:CONSTRAINT-BUILTIN) for a negated atom or a built-in with a variable that can be a constraint variable, with
+the literal as it was given; lets LOGIC-PROTOCOL:LOGIC-UNSTRATIFIABLE through; and, when REQUEST is :STATIC and
+the program needs a step budget, signals CONSTRAINT-LOGIC-UNBOUNDED-RECURSION with the restart CONTINUE."
   (let ((table (open-position-table rules (mapcar #'constrained-fact-pattern base-facts))))
     (dolist (rule rules)
-      (dolist (literal (rule-body rule))
-        (unless (positive-atom-p literal)
-          (when (some (lambda (variable) (constraint-variable-candidate-p variable rule table))
-                      (form-variables (rest literal)))
-            (error 'constraint-logic-unsupported
-                   :feature (if (negated-literal-p literal) :constraint-negation :constraint-builtin)
-                   :form literal)))))
-    (lp:stratify (mapcar #'rule-ordinary rules))
+      (loop for literal in (rule-body rule)
+            for given in (rule-given-body rule)
+            do (unless (positive-atom-p literal)
+                 (when (some (lambda (variable) (constraint-variable-candidate-p variable rule table))
+                             (form-variables (rest literal)))
+                   (error 'constraint-logic-unsupported
+                          :feature (if (negated-literal-p literal) :constraint-negation :constraint-builtin)
+                          :form given)))))
+    (lp:stratify (mapcar #'rule-logic-rule rules))
     (let ((budgeted (budgeted-relations rules table)))
       (when (and budgeted (eq request :static))
         (cerror "Go on under the step budget." 'constraint-logic-unbounded-recursion :relations budgeted))
@@ -342,10 +356,23 @@ answer; the first value is NIL then."
       (covering-fact program (make-constrained-fact (check-ground-atom ground-atom) '()))
     (values (and covering t) decided-p)))
 
+(defun ask-why-not (program atom)
+  "BACKEND-WHY-NOT of the ground ATOM, which no fact of PROGRAM's model covers. Values: the why-not and T; or
+NIL and NIL when the backend could not decide it: both its values were NIL. A backend that returns the why-not
+alone has decided."
+  (multiple-value-bind (answer decided-p)
+      (backend-why-not (program-backend program)
+                       (program-state-model (program-state program))
+                       (program-rules program)
+                       atom
+                       (program-store program))
+    (values answer (and (or answer decided-p) t))))
+
 (defun explain (program fact)
   "The proof of the first fact of the model that covers FACT (a ground atom or a constrained fact); else the
 WHY-NOT of a ground atom, or NIL for a constrained fact. Second value, decided-p: T, or NIL when the store left
-undecided whether a fact of the model covers FACT; the first value is NIL then, and the backend is not asked."
+undecided whether a fact of the model covers FACT (the backend is not asked then) or the backend could not
+decide the why-not; the first value is NIL then."
   (let* ((backend (program-backend program))
          (model (program-state-model (program-state program)))
          (atom (unless (typep fact 'constrained-fact) (check-ground-atom fact))))
@@ -353,20 +380,16 @@ undecided whether a fact of the model covers FACT; the first value is NIL then, 
         (covering-fact program (if atom (make-constrained-fact atom '()) fact))
       (cond (covering (values (backend-explain backend model covering) t))
             ((not decided-p) (values nil nil))
-            (atom (values (backend-why-not backend model (program-rules program) atom (program-store program))
-                          t))
+            (atom (ask-why-not program atom))
             (t (values nil t))))))
 
 (defun why-not (program ground-atom)
   "NIL when GROUND-ATOM holds, else its WHY-NOT. Second value, decided-p: T, or NIL when the store left
-undecided whether the atom holds; the first value is NIL then, and the backend is not asked."
+undecided whether the atom holds (the backend is not asked then) or the backend could not decide the why-not
+(a question of its own to the store stayed undecided and nobody gave a new budget); the first value is NIL
+then."
   (let ((atom (check-ground-atom ground-atom)))
     (multiple-value-bind (covering decided-p) (covering-fact program (make-constrained-fact atom '()))
       (cond (covering (values nil t))
             ((not decided-p) (values nil nil))
-            (t (values (backend-why-not (program-backend program)
-                                        (program-state-model (program-state program))
-                                        (program-rules program)
-                                        atom
-                                        (program-store program))
-                       t))))))
+            (t (ask-why-not program atom))))))
