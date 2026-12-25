@@ -19,8 +19,9 @@
 (define-condition constraint-logic-unsupported (constraint-logic-error)
   ((feature :initarg :feature :reader constraint-logic-unsupported-feature)
    (form :initarg :form :reader constraint-logic-unsupported-form))
-  (:documentation "Something 0.1.0 refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES,
-:RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN.")
+  (:documentation "Something this protocol refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS,
+:AGGREGATES, :RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN and :INTEGER-ELIMINATION (an integer variable
+that no exact step eliminates; FORM is the list of constraints).")
   (:report (lambda (condition stream)
              (let ((*print-circle* t))
                (format stream "constraint-logic-protocol: not supported (~(~S~)): ~S"

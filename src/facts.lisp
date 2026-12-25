@@ -99,24 +99,17 @@ pattern first."
   "What the equality rows of PROJECTED say about VARIABLES: ((variable terms . constant) ...), each row solved for
 its first variable in the order of VARIABLES, TERMS the ((variable . coefficient) ...) of the others in that
 order."
-  (flet ((position-of (term) (position (car term) variables)))
-    (loop for constraint in projected
-          when (and (eq (first constraint) '=) (not (bound-constraint-p constraint)))
-            append (multiple-value-bind (left-terms left-constant) (op:linear-form (second constraint))
-                     (multiple-value-bind (right-terms right-constant) (op:linear-form (third constraint))
-                       ;; left - right = 0, as one list of terms without the zero ones
-                       (let* ((terms (loop for variable in variables
-                                           for coefficient = (- (or (cdr (assoc variable left-terms)) 0)
-                                                                (or (cdr (assoc variable right-terms)) 0))
-                                           unless (zerop coefficient)
-                                             collect (cons variable coefficient)))
-                              (terms (sort terms #'< :key #'position-of))
-                              (pivot (first terms)))
-                         (and pivot
-                              (list (list* (car pivot)
-                                           (loop for (variable . coefficient) in (rest terms)
-                                                 collect (cons variable (- (/ coefficient (cdr pivot)))))
-                                           (/ (- right-constant left-constant) (cdr pivot)))))))))))
+  (loop for constraint in projected
+        when (and (eq (first constraint) '=) (not (bound-constraint-p constraint)))
+          append (multiple-value-bind (terms constant) (row-terms constraint)
+                   (let* ((terms (sort (copy-list terms) #'<
+                                       :key (lambda (term) (position (car term) variables))))
+                          (pivot (first terms)))
+                     (and pivot
+                          (list (list* (car pivot)
+                                       (loop for (variable . coefficient) in (rest terms)
+                                             collect (cons variable (- (/ coefficient (cdr pivot)))))
+                                       (/ constant (cdr pivot)))))))))
 
 (defun equal-variables (projected variables)
   "((later . earlier) ...) for the VARIABLES that the equality rows of PROJECTED make always equal to an earlier
@@ -134,35 +127,84 @@ are the same expression of the others."
               (same (push (cons variable (car same)) replacements))
               (t (push (cons variable expression) seen)))))))
 
+(defun reduced-fact (pattern constraints store budget)
+  "The canonical fact of PATTERN under CONSTRAINTS, whose integer variables are all in PATTERN and have the bounds
+they take among CONSTRAINTS. Values as of CANONICAL-FACT."
+  ;; Project, replace the variables the projection fixes or makes equal to an earlier one, and project again
+  ;; until nothing changes. Each round takes at least one variable out of the pattern.
+  (loop
+    (let ((variables (form-variables pattern)))
+      (multiple-value-bind (projected status)
+          (store-project store constraints variables :budget budget)
+        (unless (eq status :projected)
+          (return (values nil status)))
+        (let* ((relations (remove-if #'kind-declaration-p projected))
+               (replacements (or (fixed-variables relations)
+                                 (equal-variables relations variables))))
+          (when (null replacements)
+            (return (values (make-constrained-fact pattern projected) :fact)))
+          (setf pattern (sublis replacements pattern)
+                constraints (sublis replacements projected)))))))
+
+(defun with-attained-bounds (fact bounds)
+  "FACT, a value of REDUCED-FACT, with those of BOUNDS on its integer variables written in full: a projection leaves
+out a bound that other rows imply."
+  (let* ((constraints (constrained-fact-constraints fact))
+         (declarations (remove-if-not #'kind-declaration-p constraints)))
+    (make-constrained-fact
+     (constrained-fact-pattern fact)
+     (append declarations
+             (loop for variable in (constrained-fact-variables fact)
+                   append (remove variable
+                                  (if (find variable declarations :key #'second)
+                                      bounds
+                                      (remove-if-not #'bound-constraint-p constraints))
+                                  :key #'second :test-not #'eq))
+             (remove-if (lambda (constraint)
+                          (or (kind-declaration-p constraint) (bound-constraint-p constraint)))
+                        constraints)))))
+
+(defun reduced-integer-fact (pattern constraints store budget)
+  "The canonical fact of PATTERN under CONSTRAINTS, which declare a variable an integer. Values as of
+CANONICAL-FACT. It asks at most one integer search, and two for each variable of PATTERN."
+  ;; emptiness comes first: a set with no integer point is infeasible also when its elimination is refused
+  (multiple-value-bind (satisfiable-p decided-p) (store-satisfiable-p store constraints :budget budget)
+    (cond ((not decided-p) (return-from reduced-integer-fact (values nil :budget)))
+          ((not satisfiable-p) (return-from reduced-integer-fact (values nil :infeasible)))))
+  (let ((variables (form-variables pattern)))
+    (multiple-value-bind (projected status) (store-project store constraints variables :budget budget)
+      (if (eq status :projected)
+          ;; The projection is that of the relaxation. The bounds are searched over CONSTRAINTS as given: the
+          ;; least and the greatest value each variable takes at an integer point.
+          (let ((bounds (loop for variable in variables
+                              append (multiple-value-bind (lower upper status)
+                                         (store-bounds store constraints variable :budget budget)
+                                       (unless (eq status :bounds)
+                                         (return-from reduced-integer-fact (values nil status)))
+                                       (append (and lower (list (list '>= variable lower)))
+                                               (and upper (list (list '<= variable upper))))))))
+            (multiple-value-bind (fact status) (reduced-fact pattern (append projected bounds) store budget)
+              (values (and fact (with-attained-bounds fact bounds)) status)))
+          (values nil status)))))
+
 (defun canonical-checked-fact (pattern constraints store budget)
   "CANONICAL-FACT of PATTERN under CONSTRAINTS that were checked (CHECK-CONSTRAINTS) and are read exactly."
   (let ((pattern (lp:exact-form pattern)))
-    (cond ((null constraints)
-           ;; no constraint: canonical as it is, and no store is asked
-           (values (make-constrained-fact pattern '()) :fact))
-          ((some #'constraint-over-non-number-p constraints)
-           (values nil :infeasible))
-          (t
-           (let ((store (or store (default-store))))
-             ;; Project, replace the variables the projection fixes or makes equal to an earlier one, and project
-             ;; again until nothing changes. Each round takes at least one variable out of the pattern.
-             (loop
-               (let ((variables (form-variables pattern)))
-                 (multiple-value-bind (projected status)
-                     (store-project store constraints variables :budget budget)
-                   (unless (eq status :projected)
-                     (return (values nil status)))
-                   (let ((replacements (or (fixed-variables projected)
-                                           (equal-variables projected variables))))
-                     (when (null replacements)
-                       (return (values (make-constrained-fact pattern projected) :fact)))
-                     (setf pattern (sublis replacements pattern)
-                           constraints (sublis replacements projected)))))))))))
+    (multiple-value-bind (open refuted-p) (settle-constraints constraints)
+      (cond (refuted-p (values nil :infeasible))
+            ;; no constraint: canonical as it is, and no store is asked
+            ((null open) (values (make-constrained-fact pattern '()) :fact))
+            ((some #'kind-declaration-p open)
+             ;; CONSTRAINTS and not OPEN: a refusal carries them as given
+             (reduced-integer-fact pattern constraints (or store (default-store)) budget))
+            (t (reduced-fact pattern open (or store (default-store)) budget))))))
 
 (defun canonical-fact (pattern constraints &key store budget)
   "The canonical constrained fact of PATTERN under CONSTRAINTS, and :FACT; or NIL and :INFEASIBLE or :BUDGET.
 CONSTRAINTS are checked as those of a rule: CONSTRAINT-LOGIC-SYNTAX-ERROR (:MALFORMED with CONSTRAINTS as given,
-:NON-LINEAR with the constraint) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY with the constraint)."
+:NON-LINEAR with the constraint) and CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY with the constraint;
+:INTEGER-ELIMINATION with CONSTRAINTS, when an integer variable that is not in PATTERN cannot be eliminated
+exactly)."
   (canonical-checked-fact pattern (check-constraints constraints constraints) store budget))
 
 (defun match-patterns (general specific)
@@ -184,16 +226,20 @@ not replaced by a symbol, a string or a keyword."
         (values nil nil))))
 
 (defun fact-covers-p (general specific &key store budget)
-  "Is every ground atom of the canonical fact SPECIFIC one of GENERAL? Second value: whether it was decided."
+  "Is every ground atom of the canonical fact SPECIFIC one of GENERAL? Second value: whether it was decided. An
+integer variable of GENERAL must fall on an integer or on a variable that SPECIFIC declares, or makes by an
+equality, an integer."
   (multiple-value-bind (bindings instance-p)
       (match-patterns (lp:exact-form (constrained-fact-pattern general))
                       (lp:exact-form (constrained-fact-pattern specific)))
-    (let ((constraints (sublis bindings (lp:exact-form (constrained-fact-constraints general)))))
+    (multiple-value-bind (constraints refuted-p)
+        (settle-constraints (sublis bindings (lp:exact-form (constrained-fact-constraints general))))
       (cond ((not instance-p) (values nil t))
+            ;; a variable of GENERAL that stands for a number is a symbol or a string in SPECIFIC, or one that
+            ;; stands for an integer is another number
+            (refuted-p (values nil t))
             ;; a fact without constraints covers every instance of its pattern, and no store is asked
             ((null constraints) (values t t))
-            ;; a variable of GENERAL that stands for a number is a symbol or a string in SPECIFIC
-            ((some #'constraint-over-non-number-p constraints) (values nil t))
             (t (store-subsumes-p (or store (default-store))
                                  constraints
                                  (lp:exact-form (constrained-fact-constraints specific))
@@ -211,12 +257,27 @@ bounded), and the status :BOUNDS or :BUDGET; NIL, NIL and :INFEASIBLE for a fact
 constraints of FACT are checked as those of a rule. EXPRESSION must be linear over the variables of FACT's
 pattern and numbers: else CONSTRAINT-LOGIC-SYNTAX-ERROR with EXPRESSION, :NON-LINEAR, or :MALFORMED for a dotted
 list."
-  (let ((constraints (checked-fact-constraints fact))
-        (expression (check-expression expression (constrained-fact-variables fact))))
-    (if (some #'constraint-over-non-number-p constraints)
-        ;; a constant that is not a number where a number is needed: the fact stands for no ground atom
-        (values nil nil :infeasible)
-        (store-bounds (or store (default-store)) constraints expression :budget budget))))
+  (multiple-value-bind (constraints refuted-p) (settle-constraints (checked-fact-constraints fact))
+    (let ((expression (check-expression expression (constrained-fact-variables fact))))
+      (if refuted-p
+          ;; a constant that is not a number where a number is needed, or not of its kind: the fact stands for
+          ;; no ground atom
+          (values nil nil :infeasible)
+          (store-bounds (or store (default-store)) constraints expression :budget budget)))))
+
+(defun fact-optimum (fact sense expression &key store budget)
+  "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the linear
+EXPRESSION over FACT's variables, as the backend gave it: :OPTIMAL, :FEASIBLE with a bound when the search was
+stopped with a point, :INFEASIBLE, :UNBOUNDED or :BUDGET. Its variables are named without the question mark, as
+of STORE-OPTIMIZE. FACT and EXPRESSION are checked as FACT-BOUNDS checks them."
+  (check-type sense (member :minimize :maximize))
+  (multiple-value-bind (constraints refuted-p) (settle-constraints (checked-fact-constraints fact))
+    (let ((expression (check-expression expression (constrained-fact-variables fact))))
+      (store-optimize (or store (default-store))
+                      ;; A constraint over what is no number cannot be handed to a store. In its place a kind that does
+                      ;; not hold: the store decides it on reading, as :INFEASIBLE.
+                      (if refuted-p (list '(:integer 1/2)) constraints)
+                      sense expression :budget budget))))
 
 (defun fact-sample (fact &key store budget)
   "One ground atom of FACT and :SAMPLE; or NIL and :BUDGET, or NIL and :INFEASIBLE for a fact that cannot hold.
@@ -231,11 +292,9 @@ a fact with variables are checked as those of a rule."
                      pattern)))
       (if (null variables)
           (values pattern :sample)
-          (let ((constraints (checked-fact-constraints fact)))
-            (cond ((null constraints)
-                   (values (instance '()) :sample))
-                  ((some #'constraint-over-non-number-p constraints)
-                   (values nil :infeasible))
+          (multiple-value-bind (constraints refuted-p) (settle-constraints (checked-fact-constraints fact))
+            (cond (refuted-p (values nil :infeasible))
+                  ((null constraints) (values (instance '()) :sample))
                   (t
                    (multiple-value-bind (point status)
                        (store-sample (or store (default-store)) constraints :budget budget)

@@ -2,7 +2,7 @@
 
 Rules with linear constraints (constraint Datalog) for [cl-stack](https://github.com/egao1980/cl-stack), on `logic-protocol` and `optimize-protocol` (nickname `stack-clp`). A rule body may hold `(:where constraint…)` literals; a derived fact is a pattern with a set of linear constraints over its variables; a query answers with constraint sets, not with points. Exact rational arithmetic, no tolerance.
 
-**Status:** 0.2.0 (slices CL0 and CL1, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), sections "CL0 contract" and "CL1 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
+**Status:** 0.3.0 (slices CL0, CL1 and CL3, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), sections "CL0 contract", "CL1 contract" and "CL3 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
 
 ```lisp
 (asdf:load-system "constraint-logic-backend-datalog")   ; sets *constraint-logic-backend*
@@ -51,6 +51,43 @@ Rules with linear constraints (constraint Datalog) for [cl-stack](https://github
 - `program-delta` is the delta of the last write that returned, also after `assert-fact` and `retract-fact`; after `make-program` it has the whole model as added.
 - A delta is immutable data: `delta-added` and `delta-removed` are sorted lists of constrained facts, `delta-empty-p` tests for none, `(apply-delta facts-before delta)` gives the facts after. A fact that widens is one removed and one added. `constrained-fact-form` and `delta-form` give plain lists that `:facts` and `update` read back.
 - For backends: one that lists `:incremental` in `backend-capabilities` has a method on `backend-update`, which is given the model before and the base facts added and removed. It is called when the program is complete; otherwise the program is evaluated from nothing by `backend-evaluate`. It must not change the model it was given. Its fourth value is the delta, or NIL: then the protocol takes the difference of the two models.
+
+## Integer and Boolean variables
+
+A kind is a constraint, `(:integer x)` or `(:boolean x)`, written wherever constraints are written. `(:boolean x)` means `(:integer x) (>= x 0) (<= x 1)`. A variable without a kind is real.
+
+```lisp
+(canonical-fact '(slot ?t) '((:integer ?t) (>= (* 2 ?t) 1) (<= (* 2 ?t) 7)))
+;; => (slot ?t) with ((:integer ?t) (>= ?t 1) (<= ?t 3)), and :FACT
+(canonical-fact '(slot ?t) '((:integer ?t) (>= (* 2 ?t) 1) (<= (* 2 ?t) 1)))
+;; => NIL, :INFEASIBLE: t = 1/2 is the only point
+```
+
+- Every question of the store is answered over the integer points, exactly, or it is undecided within the budget (`decided-p` NIL, or `:budget`). A point from a stopped search is a witness; nothing is rounded and there is no tolerance. With an integer variable that has no bound a search may not end on its own: the budget stops it.
+- A kind over a constant is decided on reading, without a store. A malformed kind is `:malformed`, a number that is not a finite real `:non-linear`.
+- An equality passes the kind on: with `?x` an integer, `(= ?y (+ ?x 1))` makes `?y` one.
+- **The canonical form** has `(:integer v)` for each integer variable first (a Boolean is an integer with the bounds 0 and 1), then the least and the greatest value each takes, then the rows of several variables. These rows are those of the relaxation, so two canonical facts may differ and have the same ground atoms (`2x + 2y <= 5` and `x + y <= 2`); each covers the other.
+- **Refused:** a variable that is not in the pattern is eliminated exactly, or `constraint-logic-unsupported` is signalled with the feature `:integer-elimination` and the constraints. `(= ?x (* 2 ?y))` with `?y` an integer that is left out says that `?x` is even, which no list of linear constraints says. `store-project` refuses the same.
+- `fact-covers-p`: an integer variable of the general fact must fall on an integer or on an integer variable of the specific one. A real variable that takes integers only for another reason (`2 <= x <= 2`) is not accepted.
+- `store-core` under a budget may keep a constraint that is not needed; kind declarations are never members.
+
+`fact-optimum` and `store-optimize` minimise or maximise a linear expression and return the optimize-protocol solution as the backend gave it: `:optimal`, or `:feasible` with `solution-bound` and `solution-gap` when the search was stopped with a point, or `:infeasible`, `:unbounded`, `:budget`. Its variables are named without the question mark (`x` for `?x`), so `optimize-protocol/acceptance` can judge whether a stopped search is good enough:
+
+```lisp
+(defvar *load* (make-constrained-fact '(load ?x ?y)
+                 '((:integer ?x) (:integer ?y) (>= ?x 0) (>= ?y 0) (<= (+ (* 2 ?x) (* 2 ?y)) 5))))
+(defvar *best* (fact-optimum *load* :maximize '(+ ?x ?y) :budget 100))
+(optimize-protocol:solution-objective *best*)                       ; => 2
+(optimize-protocol/acceptance:judgement-accepted-p
+ (optimize-protocol/acceptance:judge *best* :facts '((:at-most :gap 0 1))))   ; => T
+```
+
+A store may have a second optimize-protocol backend for 0-1 searches, for example the SAT bridge. It is asked the integer searches whose variables are all kept within 0 and 1 by `:boolean` or by their own rows, and nothing else; the answers do not depend on it. This system does not load it:
+
+```lisp
+(asdf:load-system "optimize-protocol/sat")
+(make-store :zero-one-backend (make-instance 'optimize-protocol/sat:sat-bridge-backend))
+```
 
 ## 0.1.1
 
