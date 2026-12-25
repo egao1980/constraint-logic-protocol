@@ -17,6 +17,10 @@ CONSTRAINED-FACT<."
       "The constrained facts of the old model that no fact of the new model is CONSTRAINED-FACT= to, sorted by
 CONSTRAINED-FACT<.")
 
+(defmethod print-object ((delta delta) stream)
+  (print-unreadable-object (delta stream :type t)
+    (format stream "~D added, ~D removed" (length (delta-added delta)) (length (delta-removed delta)))))
+
 (defun sorted-facts (facts)
   "A sorted copy of FACTS."
   (stable-sort (copy-list facts) #'constrained-fact<))
