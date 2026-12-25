@@ -8,55 +8,365 @@
 (defvar *constraint-logic-budget* 10000
   "The step budget of a write given none: a finite integer. The number is the implementation's.")
 
-(defclass program () ()
+(defstruct (program-state (:constructor make-program-state
+                                        (rules base-facts model complete-p steps termination budgeted))
+                          (:copier nil)
+                          (:predicate nil))
+  "What one write left: the checked RULES, the canonical BASE-FACTS, the MODEL the backend returned with
+COMPLETE-P and STEPS, and the TERMINATION of the program with its BUDGETED relations. Immutable."
+  (rules nil :read-only t)
+  (base-facts nil :read-only t)
+  (model nil :read-only t)
+  (complete-p nil :read-only t)
+  (steps nil :read-only t)
+  (termination nil :read-only t)
+  (budgeted nil :read-only t))
+
+(defclass program ()
+  ((backend :initarg :backend :reader program-backend
+            :documentation "The backend of the program.")
+   (store :initarg :store :reader program-store
+          :documentation "The store of the program.")
+   (termination :initarg :termination :reader program-termination-request
+                :documentation "Internal: :STATIC when every write must need no step budget, else :BUDGET.")
+   (state :initarg :state :accessor program-state
+          :documentation "Internal: the PROGRAM-STATE of the last write that returned. A write builds a new
+one aside and installs it with one assignment."))
   (:documentation "A constraint-logic program. MAKE-PROGRAM makes them."))
 
-(define-stub default-backend ()
-  "*CONSTRAINT-LOGIC-BACKEND*.")
+(setf (documentation 'program-backend 'function)
+      "The backend of PROGRAM: the one every write evaluates through."
+      (documentation 'program-store 'function)
+      "The constraint store of PROGRAM.")
 
-(define-stub make-program (&key rules facts backend store budget (termination :budget))
-  "A program of RULES and FACTS, checked and evaluated from nothing through the backend.")
+(defun default-backend ()
+  "*CONSTRAINT-LOGIC-BACKEND*."
+  *constraint-logic-backend*)
 
-(define-stub program-rules (program)
-  "The rules of PROGRAM, as RULE objects, in order.")
+(defun read-backend ()
+  "Ask for a backend on *QUERY-IO*: the arguments of an interactive USE-BACKEND."
+  (format *query-io* "~&A constraint-logic backend (a form to evaluate): ")
+  (force-output *query-io*)
+  (list (eval (read *query-io*))))
 
-(define-stub program-base-facts (program)
-  "The base facts of PROGRAM, in canonical form.")
+(defun resolve-backend (backend)
+  "BACKEND, else *CONSTRAINT-LOGIC-BACKEND*, else the error CONSTRAINT-LOGIC-NO-BACKEND with the restart
+USE-BACKEND."
+  (or backend
+      (default-backend)
+      (restart-case (error 'constraint-logic-no-backend)
+        (use-backend (backend)
+          :report "Supply a backend to use."
+          :interactive read-backend
+          backend))))
 
-(define-stub program-backend (program)
-  "The backend of PROGRAM.")
+(defun ask-store (store question)
+  "Ask QUESTION, a function of a budget (NIL: the store's own) that returns an answer and whether it was
+decided. While it is undecided, signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with the reason :STORE and the store's
+budget; STORE-VALUE asks again with the allowance given. Values: the answer and T, or NIL and NIL when nobody
+handled the condition."
+  (let ((budget nil))
+    (loop
+      (multiple-value-bind (answer decided-p) (funcall question budget)
+        (when decided-p
+          (return (values answer t))))
+      (setf budget (signal-budget-exceeded :store (store-budget store)))
+      (unless budget
+        (return (values nil nil))))))
 
-(define-stub program-store (program)
-  "The store of PROGRAM.")
+(defun ask-canonical-fact (store pattern constraints)
+  "The canonical fact of PATTERN under the checked CONSTRAINTS through ASK-STORE. Values: the fact, or NIL when
+the constraints cannot hold; and whether it was decided."
+  (ask-store store
+             (lambda (budget)
+               (multiple-value-bind (fact status) (canonical-checked-fact pattern constraints store budget)
+                 (values fact (not (eq status :budget)))))))
 
-(define-stub program-facts (program &key relation)
-  "The constrained facts of PROGRAM's model (of RELATION when given), sorted by CONSTRAINED-FACT<.")
+(defun ask-covers-p (store general specific)
+  "FACT-COVERS-P through ASK-STORE. Values: the answer, and whether it was decided."
+  (ask-store store
+             (lambda (budget)
+               (fact-covers-p general specific :store store :budget budget))))
 
-(define-stub program-complete-p (program)
-  "NIL when the last evaluation stopped at a budget.")
+(defun read-fact (form store &key where (refuse-infeasible t))
+  "The canonical base fact of FORM: an atom, (:constrained ATOM constraint...) or a constrained fact, under the
+further constraints WHERE. The constraints are checked as those of a rule. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR
+(:MALFORMED, with FORM, or with WHERE as given when that is what is malformed; :NON-LINEAR; :INFEASIBLE-FACT),
+CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY) and, when the store cannot decide whether the fact can hold
+and nobody gives it a new budget, CONSTRAINT-LOGIC-UNDECIDED; with REFUSE-INFEASIBLE NIL a fact that cannot hold
+is NIL."
+  (flet ((malformed ()
+           (error 'constraint-logic-syntax-error :reason :malformed :form form)))
+    (multiple-value-bind (pattern constraints)
+        (cond ((typep form 'constrained-fact)
+               (values (constrained-fact-pattern form) (constrained-fact-constraints form)))
+              ((and (consp form) (eq (first form) :constrained))
+               (unless (and (proper-list-p form) (rest form)) (malformed))
+               (values (second form) (cddr form)))
+              (t (values form '())))
+      (unless (flat-atom-p pattern)
+        (malformed))
+      (let ((constraints (append (check-constraints constraints form)
+                                 (check-constraints where where))))
+        (multiple-value-bind (fact decided-p) (ask-canonical-fact store pattern constraints)
+          (cond (fact fact)
+                ((not decided-p)
+                 ;; The store could not say within its budget whether the fact can hold and nobody allowed
+                 ;; more: the fact is neither canonical nor refused, so the write cannot go on.
+                 (error 'constraint-logic-undecided :form form :budget (store-budget store)))
+                (refuse-infeasible
+                 (error 'constraint-logic-syntax-error :reason :infeasible-fact :form form))
+                (t nil)))))))
 
-(define-stub program-steps (program)
-  "The steps the last evaluation took.")
+(defun check-program (rules base-facts request)
+  "Check the program of the checked RULES and the canonical BASE-FACTS as a whole. Values: its termination,
+:STATIC or :BUDGET, and the budgeted relations. Signals CONSTRAINT-LOGIC-UNSUPPORTED (:CONSTRAINT-NEGATION,
+:CONSTRAINT-BUILTIN) for a negated atom or a built-in with a variable that can be a constraint variable; lets
+LOGIC-PROTOCOL:LOGIC-UNSTRATIFIABLE through; and, when REQUEST is :STATIC and the program needs a step budget,
+signals CONSTRAINT-LOGIC-UNBOUNDED-RECURSION with the restart CONTINUE."
+  (let ((table (open-position-table rules (mapcar #'constrained-fact-pattern base-facts))))
+    (dolist (rule rules)
+      (dolist (literal (rule-body rule))
+        (unless (positive-atom-p literal)
+          (when (some (lambda (variable) (constraint-variable-candidate-p variable rule table))
+                      (form-variables (rest literal)))
+            (error 'constraint-logic-unsupported
+                   :feature (if (negated-literal-p literal) :constraint-negation :constraint-builtin)
+                   :form literal)))))
+    (lp:stratify (mapcar #'rule-ordinary rules))
+    (let ((budgeted (budgeted-relations rules table)))
+      (when (and budgeted (eq request :static))
+        (cerror "Go on under the step budget." 'constraint-logic-unbounded-recursion :relations budgeted))
+      (values (if budgeted :budget :static) budgeted))))
 
-(define-stub program-termination (program)
-  ":STATIC or :BUDGET, and the budgeted relations: CHECK-TERMINATION of the program.")
+(defun evaluate-program (program backend rules base-facts budget)
+  "Check the whole program of RULES and BASE-FACTS, evaluate it from nothing through BACKEND and install the
+result in PROGRAM. Nothing of PROGRAM changes before the backend has returned, so a write that signals an error
+leaves it as it was. Returns PROGRAM."
+  (check-type budget (or null (integer 0)))
+  (multiple-value-bind (termination budgeted)
+      (check-program rules base-facts (program-termination-request program))
+    (multiple-value-bind (model complete-p steps)
+        (backend-evaluate backend rules base-facts (program-store program)
+                          :budget (or budget *constraint-logic-budget*)
+                          :budgeted budgeted)
+      (setf (program-state program)
+            (make-program-state rules base-facts model (and complete-p t) steps termination budgeted))
+      program)))
 
-(define-stub assert-fact (program fact &key where budget)
-  "Add the base fact FACT, an atom, under the constraints WHERE, and evaluate. Returns PROGRAM.")
+(defun make-program (&key rules facts backend store budget (termination :budget))
+  "A program of RULES and FACTS, checked and evaluated from nothing through the backend."
+  (check-type termination (member :static :budget))
+  (let* ((store (or store (default-store)))
+         (rules (mapcar #'parse-rule rules))
+         (base-facts (let ((base-facts '()))
+                       (dolist (form facts (nreverse base-facts))
+                         (pushnew (read-fact form store) base-facts :test #'constrained-fact=))))
+         ;; the backend is resolved after the program was read: a program that is refused reports its own
+         ;; defect first
+         (backend (resolve-backend backend))
+         (program (make-instance 'program :backend backend :store store :termination termination)))
+    (evaluate-program program backend rules base-facts budget)))
 
-(define-stub retract-fact (program fact &key where budget)
-  "Remove the base fact FACT under the constraints WHERE, and evaluate. Returns PROGRAM.")
+(defun program-rules (program)
+  "The rules of PROGRAM, as RULE objects, in order."
+  (program-state-rules (program-state program)))
 
-(define-stub query (program pattern &key where)
+(defun program-base-facts (program)
+  "The base facts of PROGRAM, in canonical form."
+  (program-state-base-facts (program-state program)))
+
+(defun model-facts (program &optional (relation nil relation-p))
+  "The facts of PROGRAM's model, of RELATION when given, in model order: as the backend sorts them."
+  (let ((backend (program-backend program))
+        (model (program-state-model (program-state program))))
+    (if relation-p
+        (backend-facts backend model :relation relation)
+        (backend-facts backend model))))
+
+(defun program-facts (program &key (relation nil relation-p))
+  "The constrained facts of PROGRAM's model (of RELATION when given), sorted by CONSTRAINED-FACT<."
+  (if relation-p
+      (model-facts program relation)
+      (model-facts program)))
+
+(defun program-complete-p (program)
+  "NIL when the last evaluation stopped at a budget."
+  (program-state-complete-p (program-state program)))
+
+(defun program-steps (program)
+  "The steps the last evaluation took."
+  (program-state-steps (program-state program)))
+
+(defun program-termination (program)
+  ":STATIC or :BUDGET, and the budgeted relations: CHECK-TERMINATION of the program."
+  (let ((state (program-state program)))
+    (values (program-state-termination state) (program-state-budgeted state))))
+
+(defun assert-fact (program fact &key where budget)
+  "Add the base fact FACT, an atom, under the constraints WHERE, and evaluate. Returns PROGRAM."
+  (let ((state (program-state program))
+        (new (read-fact fact (program-store program) :where where)))
+    (if (member new (program-state-base-facts state) :test #'constrained-fact=)
+        program
+        (evaluate-program program (program-backend program)
+                          (program-state-rules state)
+                          (append (program-state-base-facts state) (list new))
+                          budget))))
+
+(defun retract-fact (program fact &key where budget)
+  "Remove the base fact FACT under the constraints WHERE, and evaluate. Returns PROGRAM."
+  (let* ((state (program-state program))
+         ;; a fact that cannot hold is not a base fact: retracting it changes nothing
+         (old (read-fact fact (program-store program) :where where :refuse-infeasible nil)))
+    (if (and old (member old (program-state-base-facts state) :test #'constrained-fact=))
+        (evaluate-program program (program-backend program)
+                          (program-state-rules state)
+                          (remove old (program-state-base-facts state) :test #'constrained-fact=)
+                          budget)
+        program)))
+
+(defun agree (pattern fact-pattern fact-variables)
+  "Do the atoms PATTERN, of a query, and FACT-PATTERN, of a fact whose variables FACT-VARIABLES are apart from
+the query's, agree? Values: a function that replaces the variables of a form under the agreement, and T; or
+NIL, NIL. A variable of the fact takes a variable or a number of the query, never another constant: it stands
+for a number, and so does the variable of the query it takes, whatever the order of the arguments. A variable
+of the query takes the constant the fact has there; of two variables of the query the later takes the earlier."
+  (let ((bindings '())
+        ;; the variables of the query that a variable of the fact took: each stands for a number from then on
+        (numbers '()))
+    (labels ((resolve (term)
+               (let ((binding (and (lp:logic-variable-p term) (assoc term bindings))))
+                 (if binding (resolve (cdr binding)) term)))
+             (fact-variable-p (term)
+               (and (lp:logic-variable-p term) (member term fact-variables)))
+             (number-p (term)
+               (or (rationalp term) (fact-variable-p term) (member term numbers)))
+             (bind (variable term)
+               (push (cons variable term) bindings)
+               t)
+             (bind-number (variable term)
+               ;; VARIABLE stands for a number: TERM is a variable, which stands for one from now on, or a number
+               (cond ((lp:logic-variable-p term)
+                      (unless (fact-variable-p term) (pushnew term numbers))
+                      (bind variable term))
+                     ((rationalp term) (bind variable term))
+                     (t nil)))
+             (unify (mine theirs)
+               (let ((mine (resolve mine))
+                     (theirs (resolve theirs)))
+                 (cond ((equal mine theirs) t)
+                       ((fact-variable-p theirs) (bind-number theirs mine))
+                       ((fact-variable-p mine) (bind-number mine theirs))
+                       ((lp:logic-variable-p mine)
+                        (if (number-p mine) (bind-number mine theirs) (bind mine theirs)))
+                       ((lp:logic-variable-p theirs)
+                        (if (number-p theirs) (bind-number theirs mine) (bind theirs mine)))
+                       (t nil))))
+             (replace-variables (form)
+               (cond ((consp form) (cons (replace-variables (car form)) (replace-variables (cdr form))))
+                     (t (resolve form)))))
+      (if (and (equal (lp:atom-relation pattern) (lp:atom-relation fact-pattern))
+               (= (length (lp:atom-args pattern)) (length (lp:atom-args fact-pattern)))
+               (every #'unify (lp:atom-args pattern) (lp:atom-args fact-pattern)))
+          (values #'replace-variables t)
+          (values nil nil)))))
+
+(defun check-ground-atom (form)
+  "FORM read exactly, when it is a ground atom. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR: :MALFORMED when it is no
+atom, :NOT-GROUND when it has a variable."
+  (unless (flat-atom-p form)
+    (error 'constraint-logic-syntax-error :reason :malformed :form form))
+  (let ((atom (lp:exact-form form)))
+    (unless (lp:ground-atom-p atom)
+      (error 'constraint-logic-syntax-error :reason :not-ground :form form))
+    atom))
+
+(defun covering-fact (program fact)
+  "The first fact of PROGRAM's model, in model order, that covers the constrained fact FACT, or NIL; and whether
+that is decided. A question the store leaves undecided is signalled with the reason :STORE; not handled, that
+fact of the model does not count, and when no other covers FACT the values are NIL, NIL."
+  (let ((store (program-store program))
+        (all-decided-p t))
+    (dolist (candidate (model-facts program (lp:atom-relation (constrained-fact-pattern fact)))
+                       (values nil all-decided-p))
+      (multiple-value-bind (covers-p decided-p) (ask-covers-p store candidate fact)
+        (cond ((not decided-p) (setf all-decided-p nil))
+              (covers-p (return (values candidate t))))))))
+
+(defun query (program pattern &key where)
   "The answers to the atom PATTERN under the constraints WHERE: canonical constrained facts over PATTERN's
-variables, sorted. Second value: complete-p.")
+variables, sorted. Second value: complete-p. A malformed PATTERN is the form of the :MALFORMED error, else a
+malformed WHERE as given."
+  (unless (flat-atom-p pattern)
+    (error 'constraint-logic-syntax-error :reason :malformed :form pattern))
+  (let* ((pattern (lp:exact-form pattern))
+         (where (check-constraints where where))
+         (store (program-store program))
+         (taken (form-variables (list pattern where)))
+         (complete-p (program-complete-p program))
+         (answers '()))
+    (dolist (fact (model-facts program (lp:atom-relation pattern)))
+      (destructuring-bind (fact-pattern fact-constraints)
+          (rename-apart (list (constrained-fact-pattern fact) (constrained-fact-constraints fact)) taken)
+        (multiple-value-bind (replace-variables agree-p)
+            (agree pattern fact-pattern (form-variables fact-pattern))
+          (when agree-p
+            (multiple-value-bind (answer decided-p)
+                (ask-canonical-fact store
+                                    (funcall replace-variables pattern)
+                                    (funcall replace-variables (append fact-constraints where)))
+              (cond ((not decided-p) (setf complete-p nil))
+                    ;; an answer another covers is left out; so are the answers it covers
+                    ((null answer))
+                    ((some (lambda (kept)
+                             (multiple-value-bind (covers-p decided-p) (ask-covers-p store kept answer)
+                               (unless decided-p (setf complete-p nil))
+                               covers-p))
+                           answers))
+                    (t (setf answers
+                             (cons answer
+                                   (remove-if (lambda (kept)
+                                                (multiple-value-bind (covers-p decided-p)
+                                                    (ask-covers-p store answer kept)
+                                                  (unless decided-p (setf complete-p nil))
+                                                  covers-p))
+                                              answers))))))))))
+    (values (sort answers #'constrained-fact<) complete-p)))
 
-(define-stub holds-p (program ground-atom)
-  "True when a fact of PROGRAM's model covers GROUND-ATOM.")
+(defun holds-p (program ground-atom)
+  "True when a fact of PROGRAM's model covers GROUND-ATOM. Second value, decided-p: T, or NIL when a question
+the store left undecided (signalled with the reason :STORE first, and nobody gave a new budget) could change the
+answer; the first value is NIL then."
+  (multiple-value-bind (covering decided-p)
+      (covering-fact program (make-constrained-fact (check-ground-atom ground-atom) '()))
+    (values (and covering t) decided-p)))
 
-(define-stub explain (program fact)
+(defun explain (program fact)
   "The proof of the first fact of the model that covers FACT (a ground atom or a constrained fact); else the
-WHY-NOT of a ground atom, or NIL for a constrained fact.")
+WHY-NOT of a ground atom, or NIL for a constrained fact. Second value, decided-p: T, or NIL when the store left
+undecided whether a fact of the model covers FACT; the first value is NIL then, and the backend is not asked."
+  (let* ((backend (program-backend program))
+         (model (program-state-model (program-state program)))
+         (atom (unless (typep fact 'constrained-fact) (check-ground-atom fact))))
+    (multiple-value-bind (covering decided-p)
+        (covering-fact program (if atom (make-constrained-fact atom '()) fact))
+      (cond (covering (values (backend-explain backend model covering) t))
+            ((not decided-p) (values nil nil))
+            (atom (values (backend-why-not backend model (program-rules program) atom (program-store program))
+                          t))
+            (t (values nil t))))))
 
-(define-stub why-not (program ground-atom)
-  "NIL when GROUND-ATOM holds, else its WHY-NOT.")
+(defun why-not (program ground-atom)
+  "NIL when GROUND-ATOM holds, else its WHY-NOT. Second value, decided-p: T, or NIL when the store left
+undecided whether the atom holds; the first value is NIL then, and the backend is not asked."
+  (let ((atom (check-ground-atom ground-atom)))
+    (multiple-value-bind (covering decided-p) (covering-fact program (make-constrained-fact atom '()))
+      (cond (covering (values nil t))
+            ((not decided-p) (values nil nil))
+            (t (values (backend-why-not (program-backend program)
+                                        (program-state-model (program-state program))
+                                        (program-rules program)
+                                        atom
+                                        (program-store program))
+                       t))))))

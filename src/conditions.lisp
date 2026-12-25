@@ -1,6 +1,6 @@
 (in-package #:constraint-logic-protocol)
 
-;;; Conditions (complete: they are declarations). The functions below them are stubs of the contract.
+;;; Conditions, and the two functions that go with their restarts.
 
 (define-condition constraint-logic-error (error) ()
   (:documentation "The root of this protocol's errors."))
@@ -42,19 +42,61 @@
   (:documentation "Not an error. REASON is :STEPS (the step budget of an evaluation) or :STORE (the store could
 not decide a question within its budget). Restart STORE-VALUE."))
 
-(defmacro define-stub (name lambda-list documentation)
-  "A function of the contract that is not implemented yet. The solver replaces each one and deletes this."
-  (let ((variables (loop for x in lambda-list
-                         unless (member x lambda-list-keywords)
-                           collect (if (consp x) (first x) x))))
-    `(defun ,name ,lambda-list
-       ,documentation
-       (declare (ignorable ,@variables))
-       (error "constraint-logic-protocol: not implemented: ~(~A~)" ',name))))
+(define-condition constraint-logic-undecided (constraint-logic-error)
+  ((form :initarg :form :reader constraint-logic-undecided-form)
+   (budget :initarg :budget :reader constraint-logic-undecided-budget))
+  (:documentation "The store could not decide within its budget whether a base fact of a write can hold, and
+nobody gave a new budget through STORE-VALUE on the CONSTRAINT-LOGIC-BUDGET-EXCEEDED (:STORE) signalled first.
+FORM is the fact form as given, BUDGET the budget of the store. The program is as it was.")
+  (:report (lambda (condition stream)
+             (format stream "constraint-logic-protocol: the store could not decide within its budget ~S whether ~
+                             the base fact ~S can hold"
+                     (constraint-logic-undecided-budget condition)
+                     (constraint-logic-undecided-form condition)))))
 
-(define-stub use-backend (backend &optional condition)
-  "Invoke the restart USE-BACKEND with BACKEND, as CL:USE-VALUE does. NIL when there is none.")
+(setf (documentation 'constraint-logic-syntax-error-form 'function)
+      "The form a CONSTRAINT-LOGIC-SYNTAX-ERROR is about: for :MALFORMED the form that was given, for :UNSAFE the
+rule form, for :NON-LINEAR the constraint (or the expression given to FACT-BOUNDS), for :NOT-GROUND the atom,
+for :INFEASIBLE-FACT the fact form."
+      (documentation 'constraint-logic-syntax-error-reason 'function)
+      "The reason of a CONSTRAINT-LOGIC-SYNTAX-ERROR: :MALFORMED, :NON-LINEAR, :UNSAFE, :NOT-GROUND or
+:INFEASIBLE-FACT."
+      (documentation 'constraint-logic-unsupported-feature 'function)
+      "What a CONSTRAINT-LOGIC-UNSUPPORTED refuses: :STRICT-INEQUALITY, :STRING-BUILTINS, :AGGREGATES, :RULE-KIND,
+:CONSTRAINT-NEGATION or :CONSTRAINT-BUILTIN."
+      (documentation 'constraint-logic-unsupported-form 'function)
+      "The form a CONSTRAINT-LOGIC-UNSUPPORTED is about: the constraint for :STRICT-INEQUALITY, the rule form for
+:RULE-KIND, the literal for the other features."
+      (documentation 'constraint-logic-unbounded-recursion-relations 'function)
+      "The budgeted relations of a CONSTRAINT-LOGIC-UNBOUNDED-RECURSION: those of the recursive components that
+have an open position."
+      (documentation 'constraint-logic-budget-exceeded-reason 'function)
+      "The reason of a CONSTRAINT-LOGIC-BUDGET-EXCEEDED: :STEPS or :STORE."
+      (documentation 'constraint-logic-budget-exceeded-budget 'function)
+      "The budget a CONSTRAINT-LOGIC-BUDGET-EXCEEDED ran out of: the step budget of the write for :STEPS, the
+budget of the store for :STORE."
+      (documentation 'constraint-logic-undecided-form 'function)
+      "The fact form, as given, of a CONSTRAINT-LOGIC-UNDECIDED."
+      (documentation 'constraint-logic-undecided-budget 'function)
+      "The budget of the store that could not decide the fact of a CONSTRAINT-LOGIC-UNDECIDED.")
 
-(define-stub signal-budget-exceeded (reason budget)
+(defun use-backend (backend &optional condition)
+  "Invoke the restart USE-BACKEND with BACKEND, as CL:USE-VALUE does. NIL when there is none."
+  (let ((restart (find-restart 'use-backend condition)))
+    (when restart
+      (invoke-restart restart backend))))
+
+(defun read-allowance ()
+  "Ask for a number on *QUERY-IO*: the arguments of an interactive STORE-VALUE."
+  (format *query-io* "~&Allowance (a non-negative integer): ")
+  (force-output *query-io*)
+  (list (read *query-io*)))
+
+(defun signal-budget-exceeded (reason budget)
   "For backends. Signal CONSTRAINT-LOGIC-BUDGET-EXCEEDED with REASON (:STEPS or :STORE) and BUDGET inside a
-STORE-VALUE restart. The allowance a handler gave, or NIL when nobody handled it.")
+STORE-VALUE restart. The allowance a handler gave, or NIL when nobody handled it."
+  (restart-case (signal 'constraint-logic-budget-exceeded :reason reason :budget budget)
+    (store-value (allowance)
+      :report "Go on with a further allowance."
+      :interactive read-allowance
+      allowance)))

@@ -18,8 +18,8 @@ Rules with linear constraints (constraint Datalog) for [cl-stack](https://github
 
 (query *p* '(fits nav left ?w))
 ;; => one constrained fact: (fits nav left ?w) with ((>= ?w 200) (<= ?w 320))
-(holds-p *p* '(fits nav left 250))     ; => T
-(why-not *p* '(fits nav left 400))     ; => a why-not whose core is (((<= 400 320) :rule 1))
+(holds-p *p* '(fits nav left 250))     ; => T, T (it holds; the answer is decided)
+(why-not *p* '(fits nav left 400))     ; => a why-not whose core is (((<= 400 320) :rule 1)), and T
 ```
 
 ## Systems
