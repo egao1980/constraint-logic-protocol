@@ -66,8 +66,13 @@ for a base fact, its own constraints."
 (defstruct (reason (:constructor make-reason (&key rule kind literal index core))
                    (:copier nil)
                    (:predicate nil))
-  "Why RULE does not derive an atom. KIND is :NO-MATCH, :NEGATION or :BUILTIN with the LITERAL and its INDEX in
-RULE-BODY, or :CONSTRAINTS with the CORE, a list of (constraint . origin)."
+  "Why RULE does not derive an atom. KIND is :NO-MATCH, :NEGATION or :BUILTIN with the LITERAL (as RULE-BODY
+has it) and its INDEX in RULE-BODY: no choice of facts gets past that literal, the furthest any choice gets in
+RULE-BODY positions; or :CONSTRAINTS with the CORE, a list of (constraint . origin): some choice satisfies
+every literal and the constraints of every such choice cannot hold, the core being of the first; or
+:INCOMPLETE, with no literal, index or core, on a program that is not complete: some choice satisfies every
+literal and its constraints can hold, so the rule would derive the atom from what was derived, and the
+evaluation stopped before it did."
   (rule nil :read-only t)
   (kind nil :read-only t)
   (literal nil :read-only t)

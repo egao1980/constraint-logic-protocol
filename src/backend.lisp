@@ -19,4 +19,6 @@ the step budget, BUDGETED the budgeted relations. Values: a model, complete-p, t
   (:documentation "The proof of FACT, a fact of MODEL."))
 
 (defgeneric backend-why-not (backend model rules atom store)
-  (:documentation "The WHY-NOT of the ground ATOM, which does not hold in MODEL."))
+  (:documentation "The WHY-NOT of the ground ATOM, which does not hold in MODEL. Values: the why-not and
+decided-p. A backend that had to leave a question to STORE open and got no new budget does not guess: it
+returns NIL and NIL. A method that returns the why-not alone has decided."))

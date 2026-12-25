@@ -1,5 +1,5 @@
 (defsystem "constraint-logic-protocol"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "Rules with linear constraints (constraint Datalog) on logic-protocol and optimize-protocol: :where literals, constrained facts, queries whose answers are constraint sets, explain and why-not, the constraint store, behind a CLOS backend protocol (stack-clp)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -20,7 +20,7 @@
   :in-order-to ((test-op (test-op "constraint-logic-protocol/tests"))))
 
 (defsystem "constraint-logic-protocol/conformance"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "The conformance suite every constraint-logic-protocol backend runs on itself; logic-backend-datalog and optimize-backend-simplex are its oracles"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -36,10 +36,11 @@
                (:file "constraints")
                (:file "termination")
                (:file "explain")
-               (:file "conditions")))
+               (:file "conditions")
+               (:file "review")))
 
 (defsystem "constraint-logic-protocol/tests"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "constraint-logic-protocol's own tests, on a stand-in backend where one is needed"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -59,6 +60,7 @@
                (:file "proofs")
                (:file "conditions")
                (:file "review")
+               (:file "review2")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)
