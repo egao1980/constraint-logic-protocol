@@ -47,4 +47,18 @@
    #:backend-update
    #:store-zero-one-backend
    #:store-optimize
-   #:fact-optimum))
+   #:fact-optimum
+   #:query-optima
+   #:query-best
+   #:optimum
+   #:optimum-answer
+   #:optimum-solution
+   #:optimum-atom
+   #:optimum-form
+   #:best-answer
+   #:best-answer-solution
+   #:best-answer-optima
+   #:best-answer-undecided
+   #:best-answer-complete-p
+   #:best-answer-form
+   #:store-solve))

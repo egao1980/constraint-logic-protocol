@@ -20,7 +20,8 @@
                (:file "backend")
                (:file "proofs")
                (:file "programs")
-               (:file "update"))
+               (:file "update")
+               (:file "optima"))
   :in-order-to ((test-op (test-op "constraint-logic-protocol/tests"))))
 
 (defsystem "constraint-logic-protocol/conformance"
@@ -47,7 +48,8 @@
                (:file "conditions")
                (:file "review")
                (:file "update")
-               (:file "kinds")))
+               (:file "kinds")
+               (:file "optima")))
 
 (defsystem "constraint-logic-protocol/tests"
   :version "0.3.0"
@@ -76,6 +78,7 @@
                (:file "kinds")
                (:file "kinds-store")
                (:file "review3")
+               (:file "optima")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)
