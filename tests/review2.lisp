@@ -225,7 +225,7 @@ a cons, collects the budgets it was asked with, the latest first."
 
 ;;; The versions
 
-(deftest the-systems-are-0-3-0
+(deftest the-systems-are-0-4-0
   (dolist (system '("constraint-logic-protocol" "constraint-logic-protocol/conformance"
                     "constraint-logic-protocol/tests"))
-    (ok (equal (asdf:component-version (asdf:find-system system)) "0.3.0"))))
+    (ok (equal (asdf:component-version (asdf:find-system system)) "0.4.0"))))
