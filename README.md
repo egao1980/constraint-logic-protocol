@@ -2,7 +2,7 @@
 
 Rules with linear constraints (constraint Datalog) for [cl-stack](https://github.com/egao1980/cl-stack), on `logic-protocol` and `optimize-protocol` (nickname `stack-clp`). A rule body may hold `(:where constraint…)` literals; a derived fact is a pattern with a set of linear constraints over its variables; a query answers with constraint sets, not with points. Exact rational arithmetic, no tolerance.
 
-**Status:** 0.3.0 (slices CL0, CL1 and CL3, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), sections "CL0 contract", "CL1 contract" and "CL3 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
+**Status:** 0.4.0 (slices CL0 to CL3, Track L). Brief and the full contract: [cl-stack/docs/capabilities/constraint-logic.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/constraint-logic.md), sections "CL0 contract" to "CL3 contract". First backend: [`constraint-logic-backend-datalog`](https://github.com/egao1980/constraint-logic-backend-datalog).
 
 ```lisp
 (asdf:load-system "constraint-logic-backend-datalog")   ; sets *constraint-logic-backend*
@@ -24,7 +24,7 @@ Rules with linear constraints (constraint Datalog) for [cl-stack](https://github
 
 ## Systems
 
-- `constraint-logic-protocol`: rules, constrained facts and their canonical form, the store, the static termination check, programs, proofs and reasons, conditions, the backend protocol.
+- `constraint-logic-protocol`: rules, constrained facts and their canonical form, the store, the static termination check, programs, optimisation in queries, proofs and reasons, conditions, the backend protocol.
 - `constraint-logic-protocol/conformance`: the Rove suite every backend runs on itself, `(constraint-logic-protocol/conformance:run-conformance backend)`. Its oracles are `logic-backend-datalog` and `optimize-backend-simplex`.
 - `constraint-logic-protocol/tests`: the protocol's own tests, on a stand-in backend.
 
@@ -90,6 +90,58 @@ A store may have a second optimize-protocol backend for 0-1 searches, for exampl
 (asdf:load-system "optimize-protocol/sat")
 (make-store :zero-one-backend (make-instance 'optimize-protocol/sat:sat-bridge-backend))
 ```
+
+## Optimisation in queries, and strengths
+
+An objective is asked of each answer or of the whole relation. On the program `*p*` above:
+
+```lisp
+;; how wide can each panel be in each slot?
+(mapcar #'optimum-atom (query-optima *p* '(fits ?panel ?slot ?w) '(:maximize ?w)))
+;; => ((fits main right 900) (fits nav left 320) (fits nav right 900))
+
+;; which panel in which slot is widest?
+(defvar *widest* (query-best *p* '(fits ?panel ?slot ?w) '(:maximize ?w)))
+(optimize-protocol:solution-status (best-answer-solution *widest*))   ; => :OPTIMAL
+(mapcar #'optimum-atom (best-answer-optima *widest*))
+;; => ((fits main right 900) (fits nav right 900)): the ties
+```
+
+A soft constraint has an id and a strength, and it ranks the answers. It removes none; that is what `:where` does. The violations of each level are minimised, strongest level first, then comes the objective, which may be NIL when there is a soft constraint.
+
+```lisp
+(defvar *near*
+  (query-best *p* '(fits ?panel ?slot ?w) '(:maximize ?w)
+              :soft '((:constraint wide (>= ?w 350) :strength :strong)
+                      (:constraint narrow (<= ?w 300) :strength :weak))))
+(mapcar #'optimum-atom (best-answer-optima *near*))                     ; => ((fits nav right 350))
+(optimize-protocol:solution-violations (best-answer-solution *near*))   ; => ((narrow . 50))
+```
+
+- A strength is a level or `(level weight)`. `:levels` names the levels, strongest first; the default is `(:strong :medium :weak)`. `fact-optimum` takes `:soft` and `:levels` too. A strength belongs to the question, not to a rule or a fact.
+- `optimum-solution` is the optimize-protocol solution as the backend gave it, for that answer only. `best-answer-solution` is the solution of the relation, and its status, bound and gap are the relation's.
+- **What is proven.** `:optimal` and `:unbounded` are proven of the relation. `:feasible` is the best point known: a search stopped at its budget, or an answer may be missing, and that might hold something better. So a program that stopped at its budget has an `:optimal` best only when nothing can be better than it, as when every level is at 0 and there is no objective. A solution that is not exact proves nothing. `:infeasible` means that there is certainly no answer, `:budget` that no point is known.
+- `best-answer-undecided` has the optima that are not proven and might beat or equal the best. An `:optimal` best with undecided optima has a proven value, and the list of ties may lack one. `best-answer-complete-p` is the second value of `query`.
+- The bound is there only with an objective, no soft constraint, a complete query and a bound of every unproven answer.
+- An unbounded answer under soft constraints is asked once more for its violations. When such an answer is the best known and that is not proven, the solution is `:feasible` at the point of that second question. It is a point of the answer, not its best.
+- `:budget`, or the store's, is that of each search. A search that it stops is an optimum with a status, not a `:store` signal.
+- An answer with a symbol or a string where the objective or a soft constraint needs a number is left out. A ground answer asks no optimize backend.
+- `optimum-form` and `best-answer-form` give plain lists that read back. A write does not change an optimum that was handed out; ask again.
+
+There is no tolerance here. Whether an answer is good enough is the caller's to say, with `optimize-protocol/acceptance`:
+
+```lisp
+(optimize-protocol/acceptance:judgement-accepted-p
+ (optimize-protocol/acceptance:judge (best-answer-solution *widest*) :facts '((:at-most :gap 0 1))))   ; => T
+```
+
+**Refused**, before any answer is computed:
+
+- `:malformed`: an objective that is not `(:minimize e)` or `(:maximize e)`, NIL without a soft constraint, and a malformed soft constraint or `:levels`. The strength `:required` is refused: that is a `:where`.
+- `:non-linear`: an expression or a relation that is not linear over the variables of the pattern.
+- `constraint-logic-unsupported` with the feature `:strict-inequality`, or `:variable-name` for a variable of the pattern that has no name of its own without the question mark: `?nil`, `??x`, an uninterned one, and the second of `a::?x` and `b::?x` when both give the same symbol.
+
+`store-solve` is the one question behind this. A store of your own that has only `store-optimize` answers objectives; for soft constraints it signals `constraint-logic-unsupported` with the feature `:strengths`, once an answer is asked, until it has a method on `store-solve`.
 
 ## 0.1.1
 

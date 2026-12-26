@@ -144,6 +144,12 @@ CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY)."
                (error 'constraint-logic-syntax-error :reason :non-linear :form given)))
         collect constraint))
 
+(defun operands-known-p (expression variables)
+  "True when every operand of EXPRESSION, read exactly, is a rational or one of VARIABLES."
+  (cond ((consp expression) (every (lambda (operand) (operands-known-p operand variables)) (rest expression)))
+        ((rationalp expression) t)
+        (t (and (member expression variables) t))))
+
 (defun check-expression (expression variables)
   "EXPRESSION read exactly, when it is a linear expression over VARIABLES and numbers. Signals
 CONSTRAINT-LOGIC-SYNTAX-ERROR with EXPRESSION as given: :MALFORMED when it has a dotted list, else :NON-LINEAR
@@ -152,12 +158,81 @@ VARIABLES)."
   (unless (proper-expression-p expression)
     (error 'constraint-logic-syntax-error :reason :malformed :form expression))
   (let ((exact (lp:exact-form expression)))
-    (labels ((operands-known-p (e)
-               (cond ((consp e) (every #'operands-known-p (rest e)))
-                     ((rationalp e) t)
-                     (t (and (member e variables) t)))))
-      (unless (and (operands-known-p exact)
-                   (handler-case (progn (op:linear-form exact) t)
-                     (op:optimize-syntax-error () nil)))
-        (error 'constraint-logic-syntax-error :reason :non-linear :form expression)))
+    (unless (and (operands-known-p exact variables)
+                 (handler-case (progn (op:linear-form exact) t)
+                   (op:optimize-syntax-error () nil)))
+      (error 'constraint-logic-syntax-error :reason :non-linear :form expression))
     exact))
+
+(defun check-objective (objective soft variables)
+  "OBJECTIVE read exactly: (:minimize e) or (:maximize e), e as CHECK-EXPRESSION takes it, or NIL when there are
+SOFT constraints. Anything else is :MALFORMED."
+  (cond ((and (null objective) soft) nil)
+        ((and (proper-list-p objective)
+              (= (length objective) 2)
+              (member (first objective) '(:minimize :maximize)))
+         (list (first objective) (check-expression (second objective) variables)))
+        (t (error 'constraint-logic-syntax-error :reason :malformed :form objective))))
+
+(defun check-levels (levels)
+  "The levels in force for LEVELS, strongest first: those of optimize-protocol for NIL. :MALFORMED when
+optimize-protocol refuses them."
+  (or (and (proper-list-p levels)
+           (handler-case (op:problem-levels (op:make-problem :levels levels))
+             (op:optimize-syntax-error () nil)))
+      (error 'constraint-logic-syntax-error :reason :malformed :form levels)))
+
+(defun strength-p (form levels)
+  "True when FORM is one of LEVELS or (level weight) with a finite positive weight."
+  (if (consp form)
+      (and (proper-list-p form)
+           (= (length form) 2)
+           (member (first form) levels)
+           (let ((weight (lp:exact-form (second form))))
+             (and (rationalp weight) (plusp weight))))
+      (and (member form levels) t)))
+
+(defun check-soft (soft levels variables)
+  "SOFT, a list of (:constraint id relation :strength strength), read exactly, when each relation is linear over
+VARIABLES. Second value: the levels in force. Signals CONSTRAINT-LOGIC-SYNTAX-ERROR: :MALFORMED with LEVELS, with
+SOFT when it is no proper list, or with the element; :NON-LINEAR with the relation; and
+CONSTRAINT-LOGIC-UNSUPPORTED (:STRICT-INEQUALITY) with the relation."
+  (let ((levels (check-levels levels))
+        (ids '()))
+    (unless (proper-list-p soft)
+      (error 'constraint-logic-syntax-error :reason :malformed :form soft))
+    (flet ((read-element (element)
+             (destructuring-bind (&optional head id relation key strength &rest more)
+                 (and (proper-list-p element) element)
+               (unless (and (eq head :constraint) (eq key :strength) (null more)
+                            id (symbolp id) (not (lp:logic-variable-p id)) (not (member id ids))
+                            (consp relation) (not (kind-declaration-p relation))
+                            (strength-p strength levels))
+                 (error 'constraint-logic-syntax-error :reason :malformed :form element))
+               (push id ids)
+               (let ((exact (first (check-constraints (list relation) element))))
+                 (unless (operands-known-p exact variables)
+                   (error 'constraint-logic-syntax-error :reason :non-linear :form relation))
+                 (list :constraint id exact :strength (lp:exact-form strength))))))
+      (values (mapcar #'read-element soft) levels))))
+
+(defun replace-in-soft (replacements soft)
+  "The checked SOFT constraints with the variables of their relations replaced; ids and levels are not terms."
+  (loop for (nil id relation nil strength) in soft
+        collect (list :constraint id (sublis replacements relation) :strength strength)))
+
+(defun plain-names (variables)
+  "((?name . name) ...) for the logic VARIABLES: the symbol without the question mark, of the same package."
+  (loop for variable in variables
+        collect (cons variable (intern (subseq (symbol-name variable) 1) (symbol-package variable)))))
+
+(defun check-variable-names (variables)
+  "Signal CONSTRAINT-LOGIC-UNSUPPORTED (:VARIABLE-NAME) with the first of VARIABLES that has no plain name of its
+own for a problem, or one that acceptance criteria cannot read: ?NIL, ??X, an uninterned variable, and one whose
+plain name an earlier variable has."
+  (let ((taken (list nil)))
+    (dolist (variable variables)
+      (let ((name (and (symbol-package variable) (cdr (first (plain-names (list variable)))))))
+        (when (or (member name taken) (lp:logic-variable-p name))
+          (error 'constraint-logic-unsupported :feature :variable-name :form variable))
+        (push name taken)))))
