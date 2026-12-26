@@ -58,7 +58,8 @@ that the problem does not mention is free, and 0."
 
 (defun optimum-form (optimum)
   "OPTIMUM as a plain list that reads back: (:answer form :atom atom :status s :value v :bound b :gap g
-:violations ((id . amount) ...)), the answer as CONSTRAINED-FACT-FORM gives it, NIL for what there is not."
+:violations ((id . amount) ...)), the answer as CONSTRAINED-FACT-FORM gives it, NIL for what there is not. The
+violations are those at the point: a solution without one, :UNBOUNDED or :BUDGET, has none to name."
   `(:answer ,(constrained-fact-form (optimum-answer optimum))
     :atom ,(optimum-atom optimum)
             ,@(solution-form (optimum-solution optimum))

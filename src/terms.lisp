@@ -26,10 +26,11 @@
 (defun flat-atom-p (form)
   "True when FORM, read exactly, is an atom of logic-protocol whose arguments are constants and variables, of a
 relation other than :WHERE: that name is the constraint literal's."
-  (let ((form (lp:exact-form form)))
-    (and (lp:logic-atom-p form)
-         (not (eq (lp:atom-relation form) :where))
-         (notany #'consp (lp:atom-args form)))))
+  (and (proper-list-p form)
+       (notany #'consp (rest form))
+       (let ((form (lp:exact-form form)))
+         (and (lp:logic-atom-p form)
+              (not (eq (lp:atom-relation form) :where))))))
 
 (defun canonical-name (index)
   "The INDEX-th name of the renaming by first occurrence: ?0, ?1, ..."
@@ -188,6 +189,7 @@ optimize-protocol refuses them."
       (and (proper-list-p form)
            (= (length form) 2)
            (member (first form) levels)
+           (realp (second form))
            (let ((weight (lp:exact-form (second form))))
              (and (rationalp weight) (plusp weight))))
       (and (member form levels) t)))

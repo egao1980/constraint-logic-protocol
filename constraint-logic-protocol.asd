@@ -79,6 +79,7 @@
                (:file "kinds-store")
                (:file "review3")
                (:file "optima")
+               (:file "review4")
                (:file "main"))
   :perform (test-op (o c)
                     (unless (symbol-call :constraint-logic-protocol/tests :run-protocol-tests)
