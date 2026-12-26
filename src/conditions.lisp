@@ -46,8 +46,10 @@ prints as it reads."
   ((feature :initarg :feature :reader constraint-logic-unsupported-feature)
    (form :initarg :form :reader constraint-logic-unsupported-form))
   (:documentation "Something this protocol refuses. FEATURE is one of :STRICT-INEQUALITY, :STRING-BUILTINS,
-:AGGREGATES, :RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN and :INTEGER-ELIMINATION (an integer variable
-that no exact step eliminates; FORM is the list of constraints).")
+:AGGREGATES, :RULE-KIND, :CONSTRAINT-NEGATION, :CONSTRAINT-BUILTIN, :INTEGER-ELIMINATION (an integer variable
+that no exact step eliminates; FORM is the list of constraints), :STRENGTHS (a store that has no soft constraints;
+FORM is the list of them) and :VARIABLE-NAME (a variable, FORM, that cannot be named in the problem of an
+optimum).")
   (:report (lambda (condition stream)
              (let ((form (constraint-logic-unsupported-form condition)))
                (report-form stream form "constraint-logic-protocol: not supported (~(~S~)): ~S"

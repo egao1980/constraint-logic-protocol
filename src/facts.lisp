@@ -269,20 +269,23 @@ list."
           (values nil nil :infeasible)
           (store-bounds (or store (default-store)) constraints expression :budget budget)))))
 
-(defun fact-optimum (fact sense expression &key store budget)
+(defun fact-optimum (fact sense expression &key store budget soft levels)
   "The optimize-protocol solution of minimising or maximising (SENSE: :MINIMIZE or :MAXIMIZE) the linear
 EXPRESSION over FACT's variables, as the backend gave it: :OPTIMAL, :FEASIBLE with a bound when the search was
-stopped with a point, :INFEASIBLE, :UNBOUNDED or :BUDGET. Its variables are named without the question mark, as
-of STORE-OPTIMIZE, and the names that cannot be used there (?NIL, an uninterned variable, for judging ??NAME)
-cannot be used here. FACT and EXPRESSION are checked as FACT-BOUNDS checks them."
+stopped with a point, :INFEASIBLE, :UNBOUNDED or :BUDGET. SOFT constraints of LEVELS, as in QUERY-OPTIMA, come
+before EXPRESSION. Its variables are named without the question mark, as of STORE-OPTIMIZE, and the names that
+cannot be used there (?NIL, an uninterned variable, for judging ??NAME) cannot be used here. FACT and EXPRESSION
+are checked as FACT-BOUNDS checks them, SOFT and LEVELS as QUERY-OPTIMA does."
   (check-type sense (member :minimize :maximize))
   (multiple-value-bind (constraints refuted-p) (settle-constraints (checked-fact-constraints fact))
-    (let ((expression (check-expression expression (constrained-fact-variables fact))))
-      (store-optimize (or store (default-store))
-                      ;; A constraint over what is no number cannot be handed to a store. In its place a kind that does
-                      ;; not hold: the store decides it on reading, as :INFEASIBLE.
-                      (if refuted-p (list '(:integer 1/2)) constraints)
-                      sense expression :budget budget))))
+    (let* ((variables (constrained-fact-variables fact))
+           (expression (check-expression expression variables)))
+      (store-solve (or store (default-store))
+                   ;; A constraint over what is no number cannot be handed to a store. In its place a kind that does
+                   ;; not hold: the store decides it on reading, as :INFEASIBLE.
+                   (if refuted-p (list '(:integer 1/2)) constraints)
+                   (list sense expression)
+                   :soft (check-soft soft levels variables) :levels levels :budget budget))))
 
 (defun fact-sample (fact &key store budget)
   "One ground atom of FACT and :SAMPLE; or NIL and :BUDGET, or NIL and :INFEASIBLE for a fact that cannot hold.

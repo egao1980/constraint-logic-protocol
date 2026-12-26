@@ -83,6 +83,15 @@ are no logic variables, so that acceptance criteria can judge the solution: ?NAM
 package. The variable ?NIL and an uninterned variable cannot be used, because they have no such name, and ??NAME
 becomes ?NAME, which acceptance criteria cannot judge."))
 
+(defgeneric store-solve (store constraints objective &key soft levels budget)
+  (:documentation "The optimize-protocol solution of OBJECTIVE, (:minimize e), (:maximize e) or NIL, and the SOFT
+constraints, a list of (:constraint id relation :strength strength), under CONSTRAINTS, as the backend gave it.
+The violations of LEVELS, strongest first (NIL: :STRONG, :MEDIUM, :WEAK), come before the objective. Variables are
+named as STORE-OPTIMIZE names them, and SOFT and LEVELS are not checked here. With an objective and no soft
+constraint it is STORE-OPTIMIZE, on every store; a store without a method of its own signals
+CONSTRAINT-LOGIC-UNSUPPORTED (:STRENGTHS) with SOFT for the rest. A LINEAR-STORE asks a question with soft
+constraints of its exact backend, never of the zero-one one."))
+
 (defun store-options (store budget)
   "The keyword arguments of an optimize-protocol operation asked by STORE: its backend when it has one (else
 OPTIMIZE-PROTOCOL:*OPTIMIZE-BACKEND* as it is then) and BUDGET, or the store's own."
@@ -224,23 +233,39 @@ place that asks the zero-one backend of STORE."
           (values (sort (loop for row in rows collect (nth row (system-positions system))) #'<)
                   (and infeasible-p t))))))
 
-(defun plain-names (variables)
-  "((?name . name) ...) for the logic VARIABLES: the symbol without the question mark, of the same package."
-  (loop for variable in variables
-        collect (cons variable (intern (subseq (symbol-name variable) 1) (symbol-package variable)))))
+(defun plain-question (constraints objective soft)
+  "The question of OBJECTIVE and the checked SOFT constraints under CONSTRAINTS over plain names. Values: the
+CONSTRAINT-SYSTEM, the objective, the soft constraints. Constraints refuted on reading have the row (<= 0 -1), so
+that the problem says it too."
+  (let* ((system (constraint-system constraints objective (mapcar #'third soft)))
+         (names (plain-names (system-variables system))))
+    (setf (system-rows system) (sublis names (system-rows system))
+          (system-variables system) (sublis names (system-variables system))
+          (system-integers system) (sublis names (system-integers system))
+          (system-booleans system) (sublis names (system-booleans system)))
+    (when (system-refuted-p system)
+      (push (list '<= 0 -1) (system-rows system)))
+    (values system (sublis names objective) (replace-in-soft names soft))))
 
 (defmethod store-optimize ((store linear-store) constraints sense expression &key budget)
   (check-type sense (member :minimize :maximize))
-  (let* ((given (constraint-system constraints expression))
-         (names (plain-names (system-variables given)))
-         (system (copy-system given))
-         (objective (list sense (sublis names expression))))
-    (setf (system-rows system) (sublis names (system-rows given))
-          (system-variables system) (sublis names (system-variables given))
-          (system-integers system) (sublis names (system-integers given))
-          (system-booleans system) (sublis names (system-booleans given)))
-    (cond ((system-refuted-p system)
-           ;; decided on reading, so no backend is asked; the row says so in the problem of the solution
-           (push (list '<= 0 -1) (system-rows system))
-           (op:make-solution (system-problem system :objective objective) :infeasible))
-          (t (store-search store system budget objective)))))
+  (multiple-value-bind (system objective) (plain-question constraints (list sense expression) '())
+    (if (system-refuted-p system)
+        (op:make-solution (system-problem system :objective objective) :infeasible)
+        (store-search store system budget objective))))
+
+(defmethod store-solve ((store store) constraints objective &key soft levels budget)
+  (declare (ignore levels))
+  (if (and objective (null soft))
+      (store-optimize store constraints (first objective) (second objective) :budget budget)
+      (error 'constraint-logic-unsupported :feature :strengths :form soft)))
+
+(defmethod store-solve ((store linear-store) constraints objective &key soft levels budget)
+  (if (and objective (null soft))
+      (call-next-method)
+      (multiple-value-bind (system objective soft) (plain-question constraints objective soft)
+        (let ((problem (system-problem system :objective objective :soft soft :levels levels)))
+          ;; not STORE-SEARCH: the stages of soft constraints add real variables, which are not 0-1
+          (if (system-refuted-p system)
+              (op:make-solution problem :infeasible)
+              (apply #'op:solve problem (store-options store budget)))))))

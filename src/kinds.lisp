@@ -132,9 +132,10 @@ only follows from rows of several variables does not count."
                       (and lower upper (<= 0 lower) (<= upper 1))))))
          (system-variables system)))
 
-(defun system-problem (system &key objective zero-one-p)
-  "The optimize-protocol problem of SYSTEM: the id of a row is its position among the rows of SYSTEM. With no kind
-it is the problem of real variables. With ZERO-ONE-P every variable is a Boolean."
+(defun system-problem (system &key objective soft levels zero-one-p)
+  "The optimize-protocol problem of SYSTEM: the id of a row is its position among the rows of SYSTEM; the SOFT
+constraints, of LEVELS, come after them. With no kind it is the problem of real variables. With ZERO-ONE-P every
+variable is a Boolean."
   (flet ((variable-spec (variable)
            (cond ((or zero-one-p (member variable (system-booleans system)))
                   (list variable :kind :boolean))
@@ -142,5 +143,6 @@ it is the problem of real variables. With ZERO-ONE-P every variable is a Boolean
                   (list variable :kind :integer))
                  (t variable))))
     (op:make-problem :variables (mapcar #'variable-spec (system-variables system))
-                     :constraints (system-rows system)
-                     :objective objective)))
+                     :constraints (append (system-rows system) soft)
+                     :objective objective
+                     :levels levels)))
